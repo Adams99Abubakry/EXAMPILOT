@@ -191,8 +191,19 @@ function entrance(role = route) {
   const login = `<form id=access>${field("login", staff ? "Email address" : personal ? "Student ID" : "JAMB registration number", staff ? "email" : "text", "", "required autocomplete=username")}${field("pw", staff || personal ? "Password" : "Exam PIN", "password", "", "required autocomplete=current-password")}<button class=primary>Sign in ${icon("arrow-right")}</button></form><div role=alert class=error id=feedback></div>`;
   main.innerHTML = `<section class=cover>${logo}<div class=titleblock><div class=eyebrow>UTME practice platform</div><h1>${personal ? "Personal<br><em>Practice</em>" : "UTME Mock<br><em>Examination</em>"}</h1><div class=facts><span>${icon("book-open")} ${personal ? info.subjects.length + " subjects" : info.config.english + 3 * info.config.other + " questions"}</span><i></i><span>${icon("clock-3")} ${personal ? "Learn at your pace" : info.config.minutes + " minutes"}</span></div></div></section>
  <section class=panel><div class=panelbody><div class=eyebrow>${general ? "Access portal" : staff ? "Staff portal" : "Student portal"}</div><h1>${heading}</h1><p>${description}</p>
- ${general ? directoryLinks + btn("Find a centre", "directory()", "plain wide", "map-pin") : login + (staff ? btn("Forgot password?", "resetPw()", "plain wide") + (role === "centre" ? btn("Register a centre", "signup()", "request wide") : "") : studyOffer + (personal ? '<a class=backMock href="/student">Centre mock login</a>' : btn("Show computer code", "showStation()", "plain wide", "monitor-check")))}
+ ${general ? directoryLinks + btn("Find a centre", "directory()", "plain wide", "map-pin") : login + (staff ? btn("Forgot password?", "resetPw()", "plain wide") + (role === "centre" ? btn("Register a centre", "signup()", "request wide") : "") : studyOffer + (personal ? '<a class=backMock href="/student">Centre mock login</a>' : '<p id="pcIdentity">Detecting computer…</p><small>Your exam centre can see this browser code and public IP for exam access.</small>'))}
  </div><div class=foot>Independent practice platform · Not affiliated with JAMB</div></section>`;
+  if (route === "student") {
+    const label = $("#pcIdentity");
+    api("stationCode")
+      .then(({ code }) => {
+        if (label) label.textContent = "Computer code · " + displayCode(code);
+      })
+      .catch(() => {
+        if (label)
+          label.textContent = "Computer unavailable. Refresh to reconnect.";
+      });
+  }
   if (general) return;
   $("#access").onsubmit = async (e) => {
     e.preventDefault();
@@ -206,193 +217,161 @@ function entrance(role = route) {
 function displayCode(code) {
   return esc(code.match(/.{1,4}/g)?.join("–"));
 }
-async function showStation() {
-  const { code } = await api("stationCode");
-  modal(
-    "Exam computer",
-    "<p>Show this browser code to the invigilator in person.</p><h2>" +
-      displayCode(code) +
-      "</h2><p>Staff enter it under Exam room on the centre dashboard. This code identifies this browser profile only. It cannot replace your exam PIN.</p>" +
-      btn("Close", "dlg.close()"),
-  );
-}
-function groupSetup(room, manager) {
-  if (!room.allowedNetwork) return "";
-  if (!room.setup)
-    return card(
-      "<h2>2. Set up computers together</h2><p>Open a 15-minute window, then launch one setup link on the centre computers. Review the requests here and approve them together. Only approved browsers can take exams.</p>" +
-        (manager
-          ? primary("Start room setup", "action('startSetup',{})")
-          : "Ask the centre manager to start room setup."),
-    );
-  const link = location.origin + "/student#setup=" + room.setup;
-  return card(
-    "<h2>2. Room setup is open</h2><p>Closes " +
-      date(room.closeAt) +
-      ". Open this link on centre computers only. You can launch it across the room with your lab management software. No staff sign-in is needed on those computers.</p>" +
-      field(
-        "roomlink",
-        "Private setup link",
-        "text",
-        link,
-        "readonly onclick='this.select()'",
-      ) +
-      row(
-        btn("Copy link", "copySetup()") +
-          btn("Refresh list", "loadRequests()") +
-          (manager ? btn("Close setup", "action('closeSetup',{})") : ""),
-      ) +
-      "<p>Compare codes with the screens in your room. Approve only recognised computers. Check the list before selecting all.</p><div id=roomList>Looking for computers…</div>",
-  );
-}
-async function copySetup() {
-  const input = $("[name=roomlink]");
-  input.select();
-  try {
-    await navigator.clipboard.writeText(input.value);
-    toast("Link copied.");
-  } catch {
-    toast("Copy the highlighted link.");
-  }
-}
-async function loadRequests() {
-  const el = $("#roomList");
-  if (!el) return;
-  const setup = d.room.setup;
-  try {
-    const { codes } = await api("pendingStations", { setup });
-    if (!el.isConnected) return;
-    const checked = new Set(
-      [...el.querySelectorAll("input:checked")].map((x) => x.value),
-    );
-    el.innerHTML =
-      between(
-        "<strong>" +
-          codes.length +
-          " pending</strong>" +
-          (codes.length
-            ? row(
-                btn("Select all", "selectPCs(true)") +
-                  btn("Clear", "selectPCs(false)"),
-              )
-            : ""),
-      ) +
-      (codes.length
-        ? "<div class=picklist>" +
-          codes
-            .map(
-              (code) =>
-                '<label><input type=checkbox value="' +
-                esc(code) +
-                '" ' +
-                (checked.has(code) ? "checked" : "") +
-                ">" +
-                displayCode(code) +
-                "</label>",
-            )
-            .join("") +
-          "</div>" +
-          primary("Approve selected", "approveSelected()")
-        : "<p>Waiting for new requests. This list refreshes automatically.</p>");
-  } catch (e) {
-    el.textContent = e.message;
-  }
-}
-function selectPCs(on) {
-  document
-    .querySelectorAll("#roomList input")
-    .forEach((el) => (el.checked = on));
-}
-async function approveSelected() {
-  const codes = [...document.querySelectorAll("#roomList input:checked")].map(
-    (el) => el.value,
-  );
-  if (!codes.length) return toast("Select the computers in your room.");
-  if (
-    confirm("Approve " + codes.length + " checked computers for this centre?")
-  )
-    await action("approveGroup", { codes, setup: d.room.setup });
-}
-async function joinRoom(setup) {
-  entrance("student");
-  history.replaceState(null, "", "/student");
-  const box = $(".panelbody");
-  box.innerHTML = "<h1>Connecting to exam room…</h1>";
-  try {
-    const result = await api("joinRoom", { setup });
-    box.innerHTML =
-      "<div class=eyebrow>Exam room setup</div><h1>" +
-      (result.approved ? "Already approved" : "Computer code") +
-      "</h1><h2>" +
-      displayCode(result.code) +
-      "</h2><p>" +
-      (result.approved
-        ? "This browser is ready for the exam."
-        : "The request is on the centre dashboard. Leave this code visible for your invigilator to check.") +
-      "</p><a class=portalLink href='/student'>Student login →</a>";
-  } catch (e) {
-    box.innerHTML =
-      "<h1>Setup unavailable</h1><p>" +
-      esc(e.message) +
-      "</p><a class=portalLink href='/student'>Student login →</a>";
-  }
-}
-
 function examRoom() {
-  const room = d.room,
-    manager = user.role === "centre";
-  const here = room.stations.find(
-    (x) => x.code === room.code && x.until > Date.now(),
-  );
   return (
+    card('<div id="networkPanel">' + networkPanel(d.room) + "</div>") +
     card(
-      "<h2>1. Centre network</h2><p>Connect to the venue’s dedicated Wi-Fi or wired internet. Register it from the centre only. Avoid hotspots, VPNs and public networks.</p>" +
-        table("Detected now|Registered network|Status", [
-          [
-            esc(room.network || "Unavailable"),
-            esc(room.registered || "None"),
-            room.allowedNetwork ? "Connected" : "Not connected",
-          ],
-        ]) +
-        (manager && !room.allowedNetwork && room.network
+      between(
+        "<h2>Exam computers</h2>" + btn("Refresh list", "loadRequests()"),
+      ) +
+        '<p>Open the student portal on each computer. If centres share a network, students must sign in first. Check each browser code before approval. Public IPs can be shared by several computers.</p><div id="roomList">Checking computers…</div><p class="muted">Updates every 10 seconds. Only browsers seen on the registered network in the last 2½ minutes can be approved. Approvals last up to 180 days.</p>',
+    )
+  );
+}
+function networkPanel(r) {
+  return (
+    '<h2>Your connection</h2><div class="netGrid">' +
+    [
+      ["Your public IP", r.ip],
+      ["Your current network", r.network],
+      ["Registered centre network", r.registered || "Not registered"],
+    ]
+      .map(
+        ([label, v]) =>
+          "<div><small>" +
+          label +
+          "</small><strong>" +
+          esc(v || "Unavailable") +
+          "</strong></div>",
+      )
+      .join("") +
+    "</div>" +
+    between(
+      '<b class="' +
+        (r.allowedNetwork ? "netYes" : "netNo") +
+        '">' +
+        (r.allowedNetwork
+          ? "Connected to centre network"
+          : r.registered
+            ? "Different network"
+            : "Register the centre network to see computers") +
+        "</b>" +
+        (user.role === "centre" && r.network && !r.allowedNetwork
           ? primary(
-              room.registered
+              r.registered
                 ? "Replace registered network"
                 : "Register this network",
               "setNetwork()",
             )
-          : "") +
-        "<p>Only the centre manager can register or replace a network. A new address immediately replaces the previous one. If the internet provider changes the address, check it here.</p>",
-    ) +
-    groupSetup(room, manager) +
-    card(
-      "<h2>3. Approved computers</h2><p>To add one computer manually, open <a href='/student' target='_blank'>Student login</a> and choose Show computer code. Check the code in person, then approve it below. Use the same browser profile for exams.</p>" +
-        (room.allowedNetwork
-          ? row(
-              primary("Approve computer", "registerPC()") +
-                (here
-                  ? "This browser · " + esc(here.label)
-                  : btn("Approve this browser", "registerPC(d.room.code)")),
-            )
-          : "<p>Connect to the registered network to approve computers.</p>") +
-        "<p>Approval lasts up to 180 days. Clearing cookies or changing browsers requires fresh approval. Revoke any browser no longer in use.</p>" +
-        table(
-          "Computer|Code|Approved by|Expires|Access",
-          room.stations.map((x) => [
-            esc(x.label),
-            displayCode(x.code),
-            esc(x.by),
-            date(x.until),
-            btn(
-              "Revoke",
-              'if(confirm("Remove this browser from the exam room?"))action("revokeStation",{id:' +
-                x.id +
-                "})",
-            ),
-          ]),
-        ),
+          : ""),
     )
   );
+}
+async function loadRequests() {
+  const el = $("#roomList");
+  if (!el || el.dataset.busy) return;
+  el.dataset.busy = "1";
+  try {
+    const r = await api("computers");
+    if (el !== $("#roomList")) return;
+    Object.assign(d.room, {
+      network: r.network,
+      ip: r.ip,
+      registered: r.registered,
+      allowedNetwork: r.allowedNetwork,
+    });
+    $("#networkPanel").innerHTML = networkPanel(r);
+    const picked = new Set(
+      [...el.querySelectorAll("input:checked")].map((e) => e.value),
+    );
+    const list = r.rows.sort(
+      (a, b) =>
+        Number(b.status === "Pending") - Number(a.status === "Pending") ||
+        b.seen - a.seen ||
+        a.code.localeCompare(b.code),
+    );
+    const can = (x) =>
+      r.allowedNetwork && x.matching && x.recent && x.status !== "Approved";
+    const items = list.map((x) => {
+      const code = esc(x.code);
+      const check = can(x)
+        ? '<input aria-label="Select ' +
+          code +
+          '" type="checkbox" value="' +
+          code +
+          '" ' +
+          (picked.has(x.code) ? "checked" : "") +
+          "> "
+        : "";
+      const approve = can(x)
+        ? primary("Approve", "decidePC(true,'" + code + "')")
+        : "";
+      const reject =
+        r.allowedNetwork && x.status !== "Rejected"
+          ? btn(
+              x.status === "Approved" ? "Revoke" : "Reject",
+              "decidePC(false,'" + code + "')",
+            )
+          : "";
+      return [
+        '<label class="pcCode">' + check + displayCode(x.code) + "</label>",
+        esc(x.ip || "—"),
+        esc(x.network || "—") +
+          '<br><b class="' +
+          (x.matching ? "netYes" : "netNo") +
+          '">' +
+          (!x.network
+            ? "Unknown"
+            : x.matching
+              ? "Centre network"
+              : "Different network") +
+          "</b>",
+        x.seen
+          ? date(x.seen) + (x.recent ? "" : " · Offline")
+          : "No recent visit",
+        esc(x.status),
+        row(approve + reject) || "—",
+      ];
+    });
+    el.innerHTML =
+      between(
+        "<strong>" +
+          list.length +
+          " computers · " +
+          list.filter((x) => x.status === "Pending").length +
+          " pending</strong>" +
+          (list.some(can)
+            ? row(
+                btn("Select all", "selectPCs(true)") +
+                  btn("Clear", "selectPCs(false)") +
+                  primary("Approve selected", "decidePC(true)"),
+              )
+            : ""),
+      ) +
+      (list.length
+        ? table(
+            "Computer code|Public IP|Network|Last seen (WAT)|Status|Action",
+            items,
+          )
+        : "<p>No computers yet. Open the student login page on the registered network.</p>");
+  } catch (e) {
+    el.textContent = e.message;
+  } finally {
+    delete el.dataset.busy;
+  }
+}
+function selectPCs(on) {
+  document.querySelectorAll("#roomList input").forEach((e) => (e.checked = on));
+}
+async function decidePC(allow, code) {
+  const codes = code
+    ? [code]
+    : [...document.querySelectorAll("#roomList input:checked")].map(
+        (e) => e.value,
+      );
+  if (!codes.length) return toast("Select a computer first.");
+  if (confirm((allow ? "Approve " : "Block ") + codes.length + " computer(s)?"))
+    await action(allow ? "approveGroup" : "rejectGroup", { codes });
 }
 async function setNetwork() {
   if (
@@ -404,30 +383,6 @@ async function setNetwork() {
   )
     await action("registerNetwork", { confirm: d.room.network });
 }
-function registerPC(code = "") {
-  form(
-    "Approve exam computer",
-    field(
-      "label",
-      "Computer name, e.g. PC 01",
-      "text",
-      "",
-      "required maxlength=60",
-    ) +
-      field(
-        "code",
-        "Computer code",
-        "text",
-        code,
-        "required autocomplete=off",
-      ) +
-      "<label><input type=checkbox required> I checked this computer at the centre.</label>",
-    (b) =>
-      action("approveStation", { ...b, code: b.code.replace(/[–—]/g, "-") }),
-    "Approve computer",
-  );
-}
-
 function subscribeStudy(account) {
   form(
     "Personal practice",
@@ -645,9 +600,10 @@ async function logout() {
   location.reload();
 }
 async function init() {
-  if (route === "student" && location.hash.startsWith("#setup=")) {
-    info = { config: { english: 60, other: 40 }, subjects: [] };
-    return joinRoom(location.hash.slice(7));
+  if (route === "student") {
+    if (location.hash.startsWith("#setup="))
+      history.replaceState(null, "", "/student");
+    setInterval(() => api("stationCode").catch(() => {}), 60000);
   }
   info = await api("info");
   user = info.user;
@@ -1500,9 +1456,9 @@ async function home(next = "", silent = false) {
   if ($("#roomList")) {
     loadRequests();
     poll = setInterval(() => {
-      if ($("#roomList") && Date.now() < d.room.closeAt) loadRequests();
+      if ($("#roomList")) loadRequests();
       else clearInterval(poll);
-    }, 8000);
+    }, 10000);
   }
   if ($("#students")) students();
   if ($("#results")) showResults();

@@ -662,14 +662,15 @@ function makeApp(snapshot, hosted = false) {
   app.get("/health", (_, res) => res.json({ ok: !!cfg() }));
   const roomLists = new Map();
   app.locals.stationQueue = {
-    async add(key, code) {
-      for (const [k, v] of roomLists) if (v.until < now()) roomLists.delete(k);
-      if (!roomLists.has(key))
-        roomLists.set(key, { until: now() + 900000, codes: new Set() });
-      roomLists.get(key).codes.add(code);
+    async add(key, item) {
+      for (const [k, v] of roomLists)
+        if (v.seen < now() - day) roomLists.delete(k);
+      roomLists.set(key + "/" + item.code, item);
     },
-    async codes(key) {
-      return [...(roomLists.get(key)?.codes || [])];
+    async rows(key) {
+      return [...roomLists]
+        .filter(([k]) => k.startsWith(key + "/"))
+        .map(([, v]) => v);
     },
   };
   app.post("/api/:action", async (req, res) => {
@@ -725,25 +726,14 @@ function makeApp(snapshot, hosted = false) {
             .toUpperCase()
         : "";
     }
-    if (a === "stationCode")
-      return send({ code: stationCode(true), networkDetected: !!network });
-    if (a === "joinRoom") {
-      const room = all("venue").find(
-        (x) => x.setup && x.setup === b.setup && x.closeAt > now(),
-      );
-      check(
-        room &&
-          network &&
-          room.network === network &&
-          active(get("user", room.cid)),
-        "Setup is closed or this device is outside the registered network.",
-      );
-      const code = stationCode(true);
-      const approved = all("station").some(
-        (x) => x.cid === room.cid && x.code === code && x.until > now(),
-      );
-      if (!approved) await app.locals.stationQueue.add(hash(room.setup), code);
-      return send({ code, approved });
+    async function report(room, code) {
+      if (room && network)
+        await app.locals.stationQueue.add(room.cid, {
+          code,
+          ip: rawIP,
+          network,
+          seen: now(),
+        });
     }
     function login(x) {
       check(
@@ -778,6 +768,19 @@ function makeApp(snapshot, hosted = false) {
       u.session === hash(cookie[2]) &&
       u.expires > now() &&
       !u.blocked;
+    if (a === "stationCode") {
+      const code = stationCode(true);
+      const rooms = all("venue");
+      const matches = rooms.filter((r) => r.network === network);
+      const room =
+        auth && u.role === "student" && u.cid
+          ? rooms.find((r) => r.cid === u.cid)
+          : matches.length === 1
+            ? matches[0]
+            : null;
+      if (room && active(get("user", room.cid))) await report(room, code);
+      return send({ code, networkDetected: !!network });
+    }
     if (
       [
         "login",
@@ -1198,63 +1201,75 @@ function makeApp(snapshot, hosted = false) {
     const approvedStation = stations.find(
       (x) => x.code === stationCode() && x.until > now(),
     );
-    const hasSetup = venue?.setup && venue.closeAt > now();
     if (
       staff &&
       active(c) &&
-      ["startSetup", "closeSetup", "pendingStations", "approveGroup"].includes(
-        a,
-      )
+      ["computers", "approveGroup", "rejectGroup"].includes(a)
     ) {
-      check(allowedNetwork, "Connect to the registered centre network.");
-      if (a === "startSetup" || a === "closeSetup") {
-        check(centre, "Only the manager can open or close setup.");
-        if (a === "startSetup")
-          check(!hasSetup, "Setup already open. Refresh the page.");
-        venue.setup = a === "startSetup" ? token() : null;
-        venue.closeAt = venue.setup ? now() + 900000 : 0;
-        venue.processed = [];
-        save("venue", venue);
-        save("log", { actor: u.login, action: a, target: cid, time: now() });
-        return send();
+      const latest = new Map(stations.map((x) => [x.code, { code: x.code }]));
+      for (const item of await app.locals.stationQueue.rows(cid)) {
+        if (item.seen > now() - day) latest.set(item.code, item);
       }
-      check(
-        hasSetup && b.setup === venue.setup,
-        "Setup ended. Refresh Exam room.",
-      );
-      const queued = (
-        await app.locals.stationQueue.codes(hash(venue.setup))
-      ).filter(
-        (code) =>
-          !venue.processed.includes(code) &&
-          !stations.some((x) => x.code === code && x.until > now()),
-      );
-      if (a === "pendingStations") return send({ codes: queued });
+      const rows = [...latest.values()].map((x) => {
+        const prior = stations.find((st) => st.code === x.code);
+        return {
+          ...x,
+          matching: !!x.network && x.network === venue?.network,
+          recent: x.seen > now() - 150000,
+          status:
+            prior?.until > now()
+              ? "Approved"
+              : prior?.rejected
+                ? "Rejected"
+                : "Pending",
+        };
+      });
+      if (a === "computers")
+        return send({
+          rows,
+          network,
+          ip: rawIP,
+          registered: venue?.network,
+          allowedNetwork,
+        });
+      check(allowedNetwork, "Connect to the registered centre network.");
+      const approve = a === "approveGroup";
       check(
         Array.isArray(b.codes) &&
-          b.codes.length > 0 &&
+          b.codes.length &&
           b.codes.length <= 350 &&
           new Set(b.codes).size === b.codes.length &&
-          b.codes.every((k) => queued.includes(k)),
-        "Select up to 350 current requests. Refresh if the list changed.",
+          b.codes.every((code) =>
+            rows.some(
+              (r) =>
+                r.code === code &&
+                (approve
+                  ? r.matching && r.recent && r.status !== "Approved"
+                  : r.status !== "Rejected"),
+            ),
+          ),
+        "Refresh the list. Only recently connected computers on the registered network can be approved.",
       );
       atomic(() => {
         for (const code of b.codes) {
+          const prior = stations.find((x) => x.code === code);
           save("station", {
-            id: stations.find((x) => x.code === code)?.id,
+            id: prior?.id,
             cid,
             code,
-            label: "PC " + code.slice(-6),
+            label: prior?.label || "PC " + code.slice(-6),
             by: u.login,
-            approved: now(),
-            until: now() + 180 * day,
+            approved: approve ? now() : 0,
+            rejected: !approve,
+            until: approve ? now() + 180 * day : 0,
           });
         }
-        venue.processed.push(...b.codes);
-        save("venue", venue);
         save("log", {
           actor: u.login,
-          action: "Approved " + b.codes.length + " computers",
+          action:
+            (approve ? "Approved " : "Rejected ") +
+            b.codes.length +
+            " computers",
           target: cid,
           time: now(),
         });
@@ -1271,11 +1286,7 @@ function makeApp(snapshot, hosted = false) {
         "Exam room: this browser needs approval by the centre.",
       );
     }
-    if (
-      staff &&
-      active(c) &&
-      ["registerNetwork", "approveStation", "revokeStation"].includes(a)
-    ) {
+    if (staff && active(c) && a === "registerNetwork") {
       check(network, "Unable to detect the public network address.");
       if (a === "registerNetwork") {
         check(
@@ -1283,36 +1294,6 @@ function makeApp(snapshot, hosted = false) {
           "Only a centre manager can confirm the detected network. Reload and check the address.",
         );
         save("venue", { id: venue?.id, cid, network, updated: now() });
-      } else if (a === "approveStation") {
-        check(allowedNetwork, "Connect to the registered centre network.");
-        const code = String(b.code || "")
-            .replace(/[- ]/g, "")
-            .toUpperCase(),
-          label = String(b.label || "").trim();
-        check(
-          /^[0-9A-F]{12}$/.test(code) && label && label.length <= 60,
-          "Enter the computer name and its 12-character code.",
-        );
-        const prior = stations.find((x) => x.code === code);
-        check(
-          !stations.some(
-            (x) => x.label === label && x.code !== code && x.until > now(),
-          ),
-          "This station name is in use. Revoke the old browser or choose a different name.",
-        );
-        save("station", {
-          id: prior?.id,
-          cid,
-          code,
-          label,
-          by: u.login,
-          approved: now(),
-          until: now() + 180 * day,
-        });
-      } else {
-        const entry = stations.find((x) => x.id === id);
-        check(entry);
-        db.prepare("delete from data where id=? and k='station'").run(id);
       }
       save("log", { actor: u.login, action: a, target: cid, time: now() });
       return send();
@@ -1364,18 +1345,20 @@ function makeApp(snapshot, hosted = false) {
         d.room = {
           network,
           registered: venue?.network,
-          setup: allowedNetwork && hasSetup ? venue.setup : null,
-          closeAt: venue?.closeAt,
+          ip: rawIP,
           allowedNetwork: !!allowedNetwork,
           stations,
           code: stationCode(true),
         };
-      if (student && u.cid)
+      if (student && u.cid) {
+        const code = stationCode(true);
+        if (active(c)) await report(venue, code);
         d.room = {
           network: !!allowedNetwork,
           approved: !!approvedStation,
-          code: stationCode(true),
+          code,
         };
+      }
       if (staff) d.centreActive = active(c);
 
       if (staff && active(c))

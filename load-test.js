@@ -165,11 +165,10 @@ async function test() {
     );
   }
   await c("registerNetwork", { confirm: (await c("dashboard")).room.network });
-  for (const user of users)
-    await c("approveStation", {
-      label: user.login,
-      code: (await user.call("stationCode")).code,
-    });
+  await wave("350 computers", (u) => u.call("stationCode"));
+  const { rows } = await c("computers");
+  assert.equal(rows.length, 350);
+  await c("approveGroup", { codes: rows.map((x) => x.code) });
   await wave("350 logins", (u) => u.call("login", u));
   const sets = new Set();
   await wave("350 papers", async (u) => {

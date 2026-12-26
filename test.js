@@ -17,7 +17,10 @@ require.cache[require.resolve("@vercel/blob")].exports = {
   list: async ({ prefix }) => ({
     blobs: [...records.keys()]
       .filter((k) => k.startsWith(prefix))
-      .map((pathname) => ({ pathname })),
+      .map((pathname) => ({
+        pathname,
+        uploadedAt: records.get(pathname).time,
+      })),
   }),
   head: async (k) => {
     let item = records.get(k);
@@ -26,8 +29,13 @@ require.cache[require.resolve("@vercel/blob")].exports = {
   },
   get: async (k) => ({ stream: records.get(k).data }),
   put: async (k, data, opt) => {
-    assert.equal(opt.ifMatch, records.get(k)?.etag);
-    records.set(k, { data, etag: randomBytes(12).toString("hex") });
+    if (!k.includes("/presence/"))
+      assert.equal(opt.ifMatch, records.get(k)?.etag);
+    records.set(k, {
+      data,
+      time: clock,
+      etag: randomBytes(12).toString("hex"),
+    });
   },
 };
 let failTo,
@@ -459,32 +467,34 @@ async function run() {
   await staff("registerNetwork", { confirm: venue }, true);
   await c("registerNetwork", { confirm: "192.0.2.99" }, true);
   await c("registerNetwork", { confirm: venue });
-  await staff("startSetup", {}, true);
-  await c("startSetup");
-  const { setup } = (await c("dashboard")).room;
   const pc1 = client(),
     pc2 = client();
-  await pc1("joinRoom", { setup }, true, "203.0.113.2");
   const [{ code: code1 }, { code: code2 }] = await Promise.all([
-    pc1("joinRoom", { setup }),
-    pc2("joinRoom", { setup }),
+    pc1("stationCode"),
+    pc2("stationCode"),
   ]);
   assert.notEqual(code1, code2);
-  assert.equal((await c("pendingStations", { setup })).codes.length, 2);
-  await c("approveGroup", { setup, codes: ["123456789ABC"] }, true);
-  await staff("approveGroup", { setup, codes: [code1, code2] });
-  assert.equal((await c("pendingStations", { setup })).codes.length, 0);
-  assert((await pc1("joinRoom", { setup })).approved);
-  await c("closeSetup");
-  await pc1("joinRoom", { setup }, true);
+  assert.equal((await c("computers")).rows.length, 2);
+  await staff("rejectGroup", { codes: [code1] });
+  assert.equal(
+    (await c("computers")).rows.find((x) => x.code === code1).status,
+    "Rejected",
+  );
+  await c("approveGroup", { codes: ["123456789ABC"] }, true);
+  await staff("approveGroup", { codes: [code1, code2] });
+  await s("stationCode", {}, false, "203.0.113.2");
+  const outside = (await c("computers")).rows.find((x) => !x.matching);
+  assert.equal(outside.ip, "203.0.113.2");
+  await c("approveGroup", { codes: [outside.code] }, true);
+  await s("computers", {}, true);
   console.log(
-    "PASS: central approval, unknown computers blocked and closed setup",
+    "PASS: automatic computer list, network comparison, rejection, bulk approval and offsite block",
   );
   clock = batch.start;
   await s("open", { mode: "centre" }, true);
   const code = (await s("stationCode")).code;
-  await staff("approveStation", { label: "PC 01", code }, true, "198.51.100.1");
-  await staff("approveStation", { label: "PC 01", code });
+  await staff("approveGroup", { codes: [code] }, true, "198.51.100.1");
+  await staff("approveGroup", { codes: [code] });
   assert((await s("dashboard")).room.approved);
   await s("open", { mode: "centre" }, true, "198.51.100.1");
   clock = batch.start - 1;
@@ -507,11 +517,10 @@ async function run() {
     "198.51.100.1",
   );
   await s("open", {}, true, "198.51.100.1");
-  await c("revokeStation", {
-    id: (await c("dashboard")).room.stations.find((x) => x.code === code).id,
-  });
+  await c("rejectGroup", { codes: [code] });
   await s("open", {}, true);
-  await staff("approveStation", { label: "PC 01", code });
+  await s("stationCode");
+  await staff("approveGroup", { codes: [code] });
   console.log(
     "PASS: unapproved browser, offsite start, save, resume, revocation blocked",
   );

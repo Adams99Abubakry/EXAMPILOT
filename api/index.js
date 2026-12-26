@@ -28,6 +28,7 @@ function write(key, data, etag) {
     ...(etag ? { allowOverwrite: true, ifMatch: etag } : {}),
   });
 }
+const recentDevices = new Map();
 let blank;
 module.exports = async (req, res) => {
   if (req.url.startsWith("/health")) return res.end("ok");
@@ -126,18 +127,59 @@ module.exports = async (req, res) => {
     }
     store = makeApp(snapshot, true);
     const { app, db, pending } = store;
-    // Separate, short-lived setup lists avoid concurrent writes to the school registry.
+    // Store each browser separately so arrivals cannot overwrite other browsers.
     app.locals.stationQueue = {
-      async add(key, code) {
-        const path = "station-requests/" + key + "/" + code;
-        if (!(await read(path)).value) await write(path, { requested: true });
+      async add(cid, item) {
+        const path = root + "presence/" + cid + "/" + item.code;
+        await put(path, gzipSync(JSON.stringify(item)), {
+          access: "private",
+          contentType: "application/octet-stream",
+          addRandomSuffix: false,
+          allowOverwrite: true,
+        });
       },
-      async codes(key) {
-        const prefix = root + "station-requests/" + key + "/";
-        const result = await list({ prefix, limit: 1000 });
-        return result.blobs
-          .map((b) => b.pathname.slice(prefix.length))
-          .filter((s) => /^[A-F0-9]{12}$/.test(s));
+      async rows(cid) {
+        const prefix = root + "presence/" + cid + "/";
+        const queue = [];
+        let cursor;
+        do {
+          const result = await list({ prefix, cursor, limit: 1000 });
+          for (const b of result.blobs)
+            if (+new Date(b.uploadedAt) > Date.now() - 86400000) queue.push(b);
+          cursor = result.hasMore ? result.cursor : null;
+        } while (cursor);
+        const rows = [];
+        for (const [k, v] of recentDevices)
+          if (v.time < Date.now() - 86400000) recentDevices.delete(k);
+        await Promise.all(
+          Array.from({ length: Math.min(12, queue.length) }, async () => {
+            while (queue.length) {
+              const b = queue.pop(),
+                time = +new Date(b.uploadedAt);
+              let entry = recentDevices.get(b.pathname);
+              if (!entry || entry.time !== time) {
+                const data = await get(b.pathname, {
+                  access: "private",
+                  useCache: false,
+                });
+                if (!data) continue;
+                entry = {
+                  time,
+                  item: JSON.parse(
+                    gunzipSync(
+                      Buffer.from(
+                        await new Response(data.stream).arrayBuffer(),
+                      ),
+                    ),
+                  ),
+                };
+                recentDevices.set(b.pathname, entry);
+              }
+              rows.push(entry.item);
+            }
+          }),
+        );
+        return rows;
       },
     };
     if (split)
