@@ -14,6 +14,11 @@ const blob = require("@vercel/blob"),
   records = new Map();
 require.cache[require.resolve("@vercel/blob")].exports = {
   ...blob,
+  list: async ({ prefix }) => ({
+    blobs: [...records.keys()]
+      .filter((k) => k.startsWith(prefix))
+      .map((pathname) => ({ pathname })),
+  }),
   head: async (k) => {
     let item = records.get(k);
     if (!item) throw new blob.BlobNotFoundError();
@@ -50,21 +55,25 @@ const server = require("http")
   .createServer(require("./api/index"))
   .listen(0, "127.0.0.1", () => run().finally(() => server.close()));
 function client() {
-  let cookie = "";
-  return async (a, b = {}, bad = false) => {
+  const jar = new Map();
+  return async (a, b = {}, bad = false, ip = "192.0.2.17") => {
     let r = await fetch(
       "http://127.0.0.1:" + server.address().port + "/api/" + a,
       {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: {
+          cookie: [...jar.values()].join("; "),
+          "x-vercel-forwarded-for": ip,
+          "content-type": "application/json",
+        },
         body: JSON.stringify(b),
       },
     );
     if (a === "roster" && r.ok) return Buffer.from(await r.arrayBuffer());
     let j = await r.json();
     assert.equal(r.ok, !bad, a + " " + j.error);
-    if (r.headers.has("set-cookie"))
-      cookie = r.headers.get("set-cookie").split(";")[0];
+    for (const line of r.headers.getSetCookie())
+      jar.set(line.split("=")[0], line.split(";")[0]);
     return j;
   };
 }
@@ -127,6 +136,176 @@ async function run() {
     login: "admin@exampilot.app",
     pw: process.env.ADMIN_PASSWORD,
   });
+  const learner = client(),
+    person = {
+      name: "Amaka Test",
+      phone: "08012345678",
+      email: "amaka@example.org",
+      confirmed: true,
+    };
+  await learner("applyPractice", { ...person, confirmed: false }, true);
+  let request = await learner("applyPractice", person);
+  await learner("applyPractice", person, true);
+  await learner(
+    "login",
+    { login: person.email, pw: "nopass", portal: "practice" },
+    true,
+  );
+  const sub = async (ref) =>
+    (await admin("dashboard")).subscriptions.find((x) => x.ref === ref);
+  const decision = async (ref, choice = "Approve") =>
+    admin("practiceDecision", { id: (await sub(ref)).id, decision: choice });
+  await learner(
+    "practiceDecision",
+    { id: (await sub(request.ref)).id, decision: "Approve" },
+    true,
+  );
+  await decision(request.ref);
+  const credentials = () => ({
+    login: sent.textContent.match(/Student ID: (\S+)/)[1],
+    pw: sent.textContent.match(/Temporary password: (\S+)/)[1],
+    portal: "practice",
+  });
+  const first = credentials();
+  assert.equal(sent.to[0].email, person.email);
+  assert(sent.htmlContent.includes("/practice"));
+  await admin(
+    "practiceDecision",
+    { id: (await sub(request.ref)).id, decision: "Approve" },
+    true,
+  );
+  const another = await learner("applyPractice", {
+    ...person,
+    email: "tayo@example.org",
+  });
+  await decision(another.ref);
+  const secondLogin = credentials();
+  assert.notEqual(secondLogin.login, first.login);
+  assert.notEqual(secondLogin.pw, first.pw);
+  await learner("login", { ...first, portal: "student" }, true);
+  await learner("login", first);
+  await learner("dashboard", {}, true);
+  const pw = "NewStudyPass555";
+  const active = await learner("setPracticePassword", { pw });
+  assert.equal(active.until, clock + 30 * 86400000);
+  await learner("login", first, true);
+  const dash = await learner("dashboard");
+  assert(!dash.subscriptions && !dash.questions && dash.catalog.length);
+  await learner("open", { mode: "centre" }, true);
+  await learner(
+    "open",
+    {
+      mode: "practice",
+      subject: "Physics",
+      count: 5,
+      year: "2021",
+      minutes: 3,
+    },
+    true,
+  );
+  let study = await learner("open", {
+    mode: "practice",
+    subject: "Physics",
+    count: 5,
+    minutes: 0,
+  });
+  assert.equal(study.paper.length, 5);
+  await learner("begin", { id: study.id });
+  await learner("sync", { id: study.id, answers: { 0: 1 }, flags: {} });
+  assert.equal((await learner("open")).answers[0], 1);
+  assert.equal(
+    (await learner("sync", { id: study.id, answers: { 0: 1 }, finish: true }))
+      .max,
+    100,
+  );
+  let mock = await learner("open", {
+    mode: "home",
+    electives: ["Mathematics", "Physics", "Chemistry"],
+  });
+  assert.equal(mock.paper.length, 180);
+  await learner("begin", { id: mock.id });
+  assert.equal(
+    (await learner("sync", { id: mock.id, answers: {}, finish: true })).max,
+    400,
+  );
+  const corrections = await learner("open", {
+    mode: "corrections",
+    previous: mock.id,
+  });
+  assert.equal(corrections.paper.length, 180);
+  assert(!corrections.paper.some((q) => "key" in q));
+  await learner("begin", { id: corrections.id });
+  await learner("sync", { id: corrections.id, answers: {}, finish: true });
+  const beforeExpiry = clock;
+  clock = active.until + 10;
+  await learner("login", { ...first, pw }, true);
+  const renewal = await learner("applyPractice", person);
+  await admin("login", {
+    login: "admin@exampilot.app",
+    pw: process.env.ADMIN_PASSWORD,
+  });
+  await decision(renewal.ref);
+  assert(!sent.textContent.includes("Temporary password"));
+  await learner("login", { ...first, pw });
+  assert.equal((await learner("dashboard")).results.length, 3);
+  // Isolated fixtures exercise the year filter. These are never sent to the live service.
+  const reviewer = client();
+  await admin("account", {
+    name: "Reviewer",
+    login: "reviewer@example.org",
+    pw: "ReviewSample123",
+    role: "reviewer",
+  });
+  await reviewer("login", {
+    login: "reviewer@example.org",
+    pw: "ReviewSample123",
+  });
+  for (const year of ["2021", "2022"]) {
+    const example = await admin("preview", {
+      row: [
+        "Physics",
+        "Test fixture",
+        "Easy",
+        year,
+        "Year filter fixture " + year,
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        "Test only",
+        "",
+        "",
+      ],
+    });
+    assert.deepEqual(example.errors, []);
+    await admin("confirm", { key: example.key });
+    const item = (await reviewer("dashboard")).questions.find(
+      (x) => x.q === "Year filter fixture " + year,
+    );
+    await reviewer("publish", { id: item.id, value: "Published" });
+  }
+  const labels = (await learner("dashboard")).catalog.filter(
+    (x) => x.year && x.subject === "Physics" && !x.topic,
+  );
+  assert.equal(labels.length, 2);
+  const byYear = await learner("open", {
+    mode: "practice",
+    subject: "Physics",
+    year: "2021",
+    count: 1,
+    minutes: 1,
+  });
+  assert.equal(byYear.paper[0].year, "2021");
+  await learner("begin", { id: byYear.id });
+  await learner("sync", { id: byYear.id, answers: {}, finish: true });
+  clock = beforeExpiry;
+  await admin("login", {
+    login: "admin@exampilot.app",
+    pw: process.env.ADMIN_PASSWORD,
+  });
+  console.log(
+    "PASS: simulated payment, review, distinct accounts, password replacement, drills, mock, expiry and renewal",
+  );
   const details = {
     name: "Test CBT",
     address: "Street",
@@ -167,7 +346,7 @@ async function run() {
   assert(
     sent.htmlContent.includes("Congratulations, " + details.name + "!") &&
       sent.htmlContent.includes("Dear " + details.contact + ",") &&
-      sent.htmlContent.includes("/#centre"),
+      sent.htmlContent.includes("/centre"),
   );
   assert(!sent.htmlContent.includes(details.pw));
   sent = null;
@@ -242,6 +421,41 @@ async function run() {
   await s("open", { mode: "centre" }, true);
   await s("open", { mode: "home" }, true);
   await s("buy", { kind: "PIN", qty: 1 }, true);
+  const venue = (await c("dashboard")).room.network;
+  assert.equal(venue, "192.0.2.17");
+  await staff("registerNetwork", { confirm: venue }, true);
+  await c("registerNetwork", { confirm: "192.0.2.99" }, true);
+  await c("registerNetwork", { confirm: venue });
+  await staff("startSetup", {}, true);
+  await c("startSetup");
+  const { setup } = (await c("dashboard")).room;
+  const pc1 = client(),
+    pc2 = client();
+  await pc1("joinRoom", { setup }, true, "203.0.113.2");
+  const [{ code: code1 }, { code: code2 }] = await Promise.all([
+    pc1("joinRoom", { setup }),
+    pc2("joinRoom", { setup }),
+  ]);
+  assert.notEqual(code1, code2);
+  assert.equal((await c("pendingStations", { setup })).codes.length, 2);
+  await c("approveGroup", { setup, codes: ["123456789ABC"] }, true);
+  await staff("approveGroup", { setup, codes: [code1, code2] });
+  assert.equal((await c("pendingStations", { setup })).codes.length, 0);
+  assert((await pc1("joinRoom", { setup })).approved);
+  await c("closeSetup");
+  await pc1("joinRoom", { setup }, true);
+  console.log(
+    "PASS: central approval, unknown computers blocked and closed setup",
+  );
+  clock = batch.start;
+  await s("open", { mode: "centre" }, true);
+  const code = (await s("stationCode")).code;
+  await staff("approveStation", { label: "PC 01", code }, true, "198.51.100.1");
+  await staff("approveStation", { label: "PC 01", code });
+  assert((await s("dashboard")).room.approved);
+  await s("open", { mode: "centre" }, true, "198.51.100.1");
+  clock = batch.start - 1;
+  await s("open", { mode: "centre" }, true);
   clock = batch.start;
   let r = await s("open", { mode: "centre" });
   assert.equal(r.paper.length, 180);
@@ -251,7 +465,23 @@ async function run() {
   assert.equal(r.paper.filter((q) => q.topic === "Emphatic stress").length, 2);
 
   assert(!r.paper.some((q) => "key" in q));
+  await s("begin", { id: r.id }, true, "198.51.100.1");
   let start = await s("begin", { id: r.id });
+  await s(
+    "sync",
+    { id: r.id, answers: {}, finish: true },
+    true,
+    "198.51.100.1",
+  );
+  await s("open", {}, true, "198.51.100.1");
+  await c("revokeStation", {
+    id: (await c("dashboard")).room.stations.find((x) => x.code === code).id,
+  });
+  await s("open", {}, true);
+  await staff("approveStation", { label: "PC 01", code });
+  console.log(
+    "PASS: unapproved browser, offsite start, save, resume, revocation blocked",
+  );
   await s("sync", { id: r.id, answers: { 0: 2 }, flags: {} });
   const screen = await staff("dashboard");
   assert.equal(screen.results[0].uid, id);

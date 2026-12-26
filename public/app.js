@@ -128,26 +128,362 @@ function header() {
       : btn("Back to entrance", "location.reload()")) +
     "</nav>";
 }
-function entrance(role = "student") {
+const route =
+  location.pathname.split("/")[1] ||
+  {
+    "#centre": "centre",
+    "#exam": "student",
+    "#admin": "admin",
+    "#practice": "practice",
+  }[location.hash] ||
+  "general";
+function entrance(role = route) {
   document.body.classList.add("entry");
-  const staff = role !== "student";
-  main.innerHTML = `<section class=cover>${logo}<div class=titleblock><div class=eyebrow>UTME practice platform</div><h1>UTME Mock<br><em>Examination</em></h1><div class=facts><span>${icon("book-open")} ${info.config.english + 3 * info.config.other} questions</span><i></i><span>${icon("clock-3")} ${info.config.minutes} minutes</span></div></div></section>
- <section class=panel><div class=topline>${btn(role === "admin" ? "Student login" : "Admin login", role === "admin" ? "entrance()" : "entrance('admin')", "plain", "shield-check")}</div>
- <div class=panelbody><div class=eyebrow>${role === "admin" ? "Platform team" : staff ? "Centre portal" : "Candidate portal"}</div>
- <h1>${role === "admin" ? "Administrator login" : staff ? "CBT centre login" : "Student login"}</h1>
- <p>${role === "admin" ? "Approve centres and manage the question bank." : staff ? "Sign in with your centre or invigilator account." : "Enter your JAMB registration number and the eight-character PIN emailed by your CBT centre."}</p>
- <form id=access>${field("login", staff ? "Email address" : "JAMB registration number", staff ? "email" : "text", "", "required autocomplete=username")}${field("pw", staff ? "Password" : "Exam PIN", "password", "", "required autocomplete=current-password")}<button class=primary>Sign in ${icon("arrow-right")}</button></form>
- <div role=alert class=error id=feedback></div>
- ${staff ? btn("Forgot password?", "resetPw()", "plain wide") + (role === "centre" ? btn("Register a centre", "signup()", "request wide") : "") + btn("Student login", "entrance()", "plain wide") : btn("CBT centre login", "entrance('centre')", "request wide", "monitor-check") + '<div class="between guestLinks">' + btn("Find a centre", "directory()", "plain", "map-pin") + "</div>"}
+  const personal = role === "practice",
+    staff = role === "admin" || role === "centre",
+    general = role === "general";
+  const heading = {
+    student: "Centre mock login",
+    admin: "Administrator login",
+    centre: "CBT centre login",
+    practice: "Personal practice",
+    general: "Welcome to ExamPilot",
+  }[role];
+  document.title = heading + " · ExamPilot";
+  const description = {
+    general: "Choose how you want to access ExamPilot.",
+    admin: "Review centres, practice subscriptions and questions.",
+    centre: "Sign in with your centre or invigilator account.",
+    student:
+      "Use your JAMB number and the eight-character PIN in your exam invitation.",
+    practice:
+      "Sign in with the student ID and password sent after approval. No exam PIN needed.",
+  }[role];
+  const portals = [
+    [
+      "student",
+      "Student login",
+      "Centre mocks and personal study",
+      "graduation-cap",
+    ],
+    [
+      "centre",
+      "CBT centre login",
+      "Register students and schedule exams",
+      "monitor-check",
+    ],
+    [
+      "admin",
+      "Admin login",
+      "Manage approvals and the question bank",
+      "shield-check",
+    ],
+  ];
+  const directoryLinks = portals
+    .map(
+      ([path, name, hint, ico]) =>
+        `<a class=portalLink href="/${path}">${icon(ico)}<span><b>${name}</b><small>${hint}</small></span>${icon("chevron-right")}</a>`,
+    )
+    .join("");
+  const studyOffer = `<section class=studyOffer><div class=between><strong>Personal practice</strong><b>₦2,000 / month</b></div><p>Study by topic, take full mocks and review answers. No PIN required.</p>${row((personal ? "" : '<a href="/practice">Practice login</a>') + btn(personal ? "Subscribe or renew" : "Subscribe", "subscribeStudy()", "primary"))}</section>`;
+  const login = `<form id=access>${field("login", staff ? "Email address" : personal ? "Student ID" : "JAMB registration number", staff ? "email" : "text", "", "required autocomplete=username")}${field("pw", staff || personal ? "Password" : "Exam PIN", "password", "", "required autocomplete=current-password")}<button class=primary>Sign in ${icon("arrow-right")}</button></form><div role=alert class=error id=feedback></div>`;
+  main.innerHTML = `<section class=cover>${logo}<div class=titleblock><div class=eyebrow>UTME practice platform</div><h1>${personal ? "Personal<br><em>Practice</em>" : "UTME Mock<br><em>Examination</em>"}</h1><div class=facts><span>${icon("book-open")} ${personal ? info.subjects.length + " subjects" : info.config.english + 3 * info.config.other + " questions"}</span><i></i><span>${icon("clock-3")} ${personal ? "Learn at your pace" : info.config.minutes + " minutes"}</span></div></div></section>
+ <section class=panel><div class=panelbody><div class=eyebrow>${general ? "Access portal" : staff ? "Staff portal" : "Student portal"}</div><h1>${heading}</h1><p>${description}</p>
+ ${general ? directoryLinks + btn("Find a centre", "directory()", "plain wide", "map-pin") : login + (staff ? btn("Forgot password?", "resetPw()", "plain wide") + (role === "centre" ? btn("Register a centre", "signup()", "request wide") : "") : studyOffer + (personal ? '<a class=backMock href="/student">Centre mock login</a>' : btn("Show computer code", "showStation()", "plain wide", "monitor-check")))}
  </div><div class=foot>Independent practice platform · Not affiliated with JAMB</div></section>`;
+  if (general) return;
   $("#access").onsubmit = async (e) => {
     e.preventDefault();
     let values = Object.fromEntries(new FormData(e.target));
     await busy(e.submitter, async () => {
-      user = await api("login", values);
+      user = await api("login", { ...values, portal: role });
       await home();
     });
   };
+}
+function displayCode(code) {
+  return esc(code.match(/.{1,4}/g)?.join("–"));
+}
+async function showStation() {
+  const { code } = await api("stationCode");
+  modal(
+    "Exam computer",
+    "<p>Show this browser code to the invigilator in person.</p><h2>" +
+      displayCode(code) +
+      "</h2><p>Staff enter it under Exam room on the centre dashboard. This code identifies this browser profile only. It cannot replace your exam PIN.</p>" +
+      btn("Close", "dlg.close()"),
+  );
+}
+function groupSetup(room, manager) {
+  if (!room.allowedNetwork) return "";
+  if (!room.setup)
+    return card(
+      "<h2>2. Set up computers together</h2><p>Open a 15-minute window, then launch one setup link on the centre computers. Review the requests here and approve them together. Only approved browsers can take exams.</p>" +
+        (manager
+          ? primary("Start room setup", "action('startSetup',{})")
+          : "Ask the centre manager to start room setup."),
+    );
+  const link = location.origin + "/student#setup=" + room.setup;
+  return card(
+    "<h2>2. Room setup is open</h2><p>Closes " +
+      date(room.closeAt) +
+      ". Open this link on centre computers only. You can launch it across the room with your lab management software. No staff sign-in is needed on those computers.</p>" +
+      field(
+        "roomlink",
+        "Private setup link",
+        "text",
+        link,
+        "readonly onclick='this.select()'",
+      ) +
+      row(
+        btn("Copy link", "copySetup()") +
+          btn("Refresh list", "loadRequests()") +
+          (manager ? btn("Close setup", "action('closeSetup',{})") : ""),
+      ) +
+      "<p>Compare codes with the screens in your room. Approve only recognised computers. Check the list before selecting all.</p><div id=roomList>Looking for computers…</div>",
+  );
+}
+async function copySetup() {
+  const input = $("[name=roomlink]");
+  input.select();
+  try {
+    await navigator.clipboard.writeText(input.value);
+    toast("Link copied.");
+  } catch {
+    toast("Copy the highlighted link.");
+  }
+}
+async function loadRequests() {
+  const el = $("#roomList");
+  if (!el) return;
+  const setup = d.room.setup;
+  try {
+    const { codes } = await api("pendingStations", { setup });
+    if (!el.isConnected) return;
+    const checked = new Set(
+      [...el.querySelectorAll("input:checked")].map((x) => x.value),
+    );
+    el.innerHTML =
+      between(
+        "<strong>" +
+          codes.length +
+          " pending</strong>" +
+          (codes.length
+            ? row(
+                btn("Select all", "selectPCs(true)") +
+                  btn("Clear", "selectPCs(false)"),
+              )
+            : ""),
+      ) +
+      (codes.length
+        ? "<div class=picklist>" +
+          codes
+            .map(
+              (code) =>
+                '<label><input type=checkbox value="' +
+                esc(code) +
+                '" ' +
+                (checked.has(code) ? "checked" : "") +
+                ">" +
+                displayCode(code) +
+                "</label>",
+            )
+            .join("") +
+          "</div>" +
+          primary("Approve selected", "approveSelected()")
+        : "<p>Waiting for new requests. This list refreshes automatically.</p>");
+  } catch (e) {
+    el.textContent = e.message;
+  }
+}
+function selectPCs(on) {
+  document
+    .querySelectorAll("#roomList input")
+    .forEach((el) => (el.checked = on));
+}
+async function approveSelected() {
+  const codes = [...document.querySelectorAll("#roomList input:checked")].map(
+    (el) => el.value,
+  );
+  if (!codes.length) return toast("Select the computers in your room.");
+  if (
+    confirm("Approve " + codes.length + " checked computers for this centre?")
+  )
+    await action("approveGroup", { codes, setup: d.room.setup });
+}
+async function joinRoom(setup) {
+  entrance("student");
+  history.replaceState(null, "", "/student");
+  const box = $(".panelbody");
+  box.innerHTML = "<h1>Connecting to exam room…</h1>";
+  try {
+    const result = await api("joinRoom", { setup });
+    box.innerHTML =
+      "<div class=eyebrow>Exam room setup</div><h1>" +
+      (result.approved ? "Already approved" : "Computer code") +
+      "</h1><h2>" +
+      displayCode(result.code) +
+      "</h2><p>" +
+      (result.approved
+        ? "This browser is ready for the exam."
+        : "The request is on the centre dashboard. Leave this code visible for your invigilator to check.") +
+      "</p><a class=portalLink href='/student'>Student login →</a>";
+  } catch (e) {
+    box.innerHTML =
+      "<h1>Setup unavailable</h1><p>" +
+      esc(e.message) +
+      "</p><a class=portalLink href='/student'>Student login →</a>";
+  }
+}
+
+function examRoom() {
+  const room = d.room,
+    manager = user.role === "centre";
+  const here = room.stations.find(
+    (x) => x.code === room.code && x.until > Date.now(),
+  );
+  return (
+    card(
+      "<h2>1. Centre network</h2><p>Connect to the venue’s dedicated Wi-Fi or wired internet. Register it from the centre only. Avoid hotspots, VPNs and public networks.</p>" +
+        table("Detected now|Registered network|Status", [
+          [
+            esc(room.network || "Unavailable"),
+            esc(room.registered || "None"),
+            room.allowedNetwork ? "Connected" : "Not connected",
+          ],
+        ]) +
+        (manager && !room.allowedNetwork && room.network
+          ? primary(
+              room.registered
+                ? "Replace registered network"
+                : "Register this network",
+              "setNetwork()",
+            )
+          : "") +
+        "<p>Only the centre manager can register or replace a network. A new address immediately replaces the previous one. If the internet provider changes the address, check it here.</p>",
+    ) +
+    groupSetup(room, manager) +
+    card(
+      "<h2>3. Approved computers</h2><p>To add one computer manually, open <a href='/student' target='_blank'>Student login</a> and choose Show computer code. Check the code in person, then approve it below. Use the same browser profile for exams.</p>" +
+        (room.allowedNetwork
+          ? row(
+              primary("Approve computer", "registerPC()") +
+                (here
+                  ? "This browser · " + esc(here.label)
+                  : btn("Approve this browser", "registerPC(d.room.code)")),
+            )
+          : "<p>Connect to the registered network to approve computers.</p>") +
+        "<p>Approval lasts up to 180 days. Clearing cookies or changing browsers requires fresh approval. Revoke any browser no longer in use.</p>" +
+        table(
+          "Computer|Code|Approved by|Expires|Access",
+          room.stations.map((x) => [
+            esc(x.label),
+            displayCode(x.code),
+            esc(x.by),
+            date(x.until),
+            btn(
+              "Revoke",
+              'if(confirm("Remove this browser from the exam room?"))action("revokeStation",{id:' +
+                x.id +
+                "})",
+            ),
+          ]),
+        ),
+    )
+  );
+}
+async function setNetwork() {
+  if (
+    confirm(
+      "Register " +
+        d.room.network +
+        " as this centre’s only exam network? Confirm you are physically at the centre. Any previous network will lose access.",
+    )
+  )
+    await action("registerNetwork", { confirm: d.room.network });
+}
+function registerPC(code = "") {
+  form(
+    "Approve exam computer",
+    field(
+      "label",
+      "Computer name, e.g. PC 01",
+      "text",
+      "",
+      "required maxlength=60",
+    ) +
+      field(
+        "code",
+        "Computer code",
+        "text",
+        code,
+        "required autocomplete=off",
+      ) +
+      "<label><input type=checkbox required> I checked this computer at the centre.</label>",
+    (b) =>
+      action("approveStation", { ...b, code: b.code.replace(/[–—]/g, "-") }),
+    "Approve computer",
+  );
+}
+
+function subscribeStudy(account) {
+  form(
+    "Personal practice",
+    "<p>₦2,000 for 30 days from approval. Use the same email to renew. No PIN or JAMB registration number required.</p>" +
+      field(
+        "name",
+        "Full name",
+        "text",
+        account?.name || "",
+        "required minlength=3 maxlength=100 autocomplete=name",
+      ) +
+      field(
+        "email",
+        "Email for your login details",
+        "email",
+        account?.email || "",
+        account ? "required readonly" : "required autocomplete=email",
+      ) +
+      field(
+        "phone",
+        "Phone number",
+        "tel",
+        account?.phone || "",
+        "required minlength=7 maxlength=22 autocomplete=tel",
+      ) +
+      "<label><input type=checkbox required> I consent to the use of these details for practice access and have guardian permission if under 18.</label>",
+    (b) =>
+      form(
+        "Confirm simulated payment",
+        `<div class=studyOffer><strong>Personal practice · 30 days</strong><h2>₦2,000</h2>${esc(b.name)}<br>${esc(b.email)}<br>${esc(b.phone)}</div><p>This is a simulation. No money will be collected. An administrator will review your confirmation before granting access.</p><label><input type=checkbox required> I confirm the simulated payment of ₦2,000.</label>`,
+        async () => {
+          const r = await api("applyPractice", { ...b, confirmed: true });
+          modal(
+            "Awaiting approval",
+            `<p>Reference <b>${esc(r.ref)}</b></p><p>We’ll email ${esc(b.email)} after approval. New students receive a unique ID and temporary password. Renewals keep the same account.</p><a class=backMock href="/practice">Go to practice login</a>`,
+          );
+        },
+        "Submit for approval",
+      ),
+    "Continue to payment",
+  );
+}
+function firstPassword() {
+  main.innerHTML = card(
+    "<h2>Secure your practice account</h2><p>Choose a new password to finish signing in.</p>" +
+      primary("Choose password", "firstPassword()"),
+  );
+  form(
+    "Choose your password",
+    field("pw", "New password · at least 10 characters", "password") +
+      field("repeat", "Repeat new password", "password"),
+    async (b) => {
+      if (b.pw !== b.repeat) throw Error("Passwords do not match.");
+      user = await api("setPracticePassword", { pw: b.pw });
+      await home();
+    },
+    "Save and start practising",
+  );
 }
 function signin() {
   dlg.close();
@@ -307,8 +643,25 @@ async function logout() {
   location.reload();
 }
 async function init() {
+  if (route === "student" && location.hash.startsWith("#setup=")) {
+    info = { config: { english: 60, other: 40 }, subjects: [] };
+    return joinRoom(location.hash.slice(7));
+  }
   info = await api("info");
   user = info.user;
+  if (
+    user &&
+    route !== "general" &&
+    route !==
+      (user.personal
+        ? "practice"
+        : user.role === "reviewer"
+          ? "admin"
+          : user.role === "invigilator"
+            ? "centre"
+            : user.role)
+  )
+    user = null;
   header();
   if (user) {
     let ref = new URLSearchParams(location.search).get("reference");
@@ -321,7 +674,7 @@ async function init() {
     }
     return home();
   }
-  entrance(location.hash === "#centre" ? "centre" : "student");
+  entrance();
 }
 function start(r) {
   clearInterval(timer);
@@ -530,6 +883,26 @@ async function sync() {
     if (!dirty) localStorage.removeItem("run-" + user.id + "-" + r.id);
   } catch (e) {
     dirty = true;
+    if (
+      r.cid &&
+      (e.message.startsWith("Exam room:") ||
+        !navigator.onLine ||
+        e.message.includes("Sign in again") ||
+        e instanceof TypeError)
+    ) {
+      stash();
+      clearInterval(timer);
+      R = null;
+      dirty = false;
+      dlg.close();
+      main.innerHTML = card(
+        "<h2>Exam access interrupted</h2><p>" +
+          esc(e.message) +
+          "</p><p>Your answers are stored on this browser. The timer continues. Ask your invigilator for help and reconnect before the deadline.</p>" +
+          primary("Check access", "location.reload()"),
+      );
+      return;
+    }
     toast("Saved locally · " + e.message);
   } finally {
     syncing = false;
@@ -646,7 +1019,15 @@ function result(r) {
         "<p>Topics to revisit · " +
         (Object.keys(r.weak).map(esc).join(", ") || "None") +
         "</p>" +
-        btn("Print / Save PDF", "print()"),
+        row(
+          btn("Print / Save PDF", "print()") +
+            (user?.personal && r.correct < r.paper.length
+              ? primary(
+                  "Retry missed questions",
+                  "openExam({mode:'corrections',previous:" + r.id + "})",
+                )
+              : ""),
+        ),
     ) +
     "<h2>Answer review</h2>" +
     r.paper
@@ -691,6 +1072,7 @@ async function home(next = "", silent = false) {
     header();
     window.scrollTo(0, 0);
   }
+  if (user?.personal && user.temporary) return firstPassword();
   let data = await api("dashboard");
   if (silent && (R || tab !== next || dlg.open)) return;
   d = data;
@@ -703,6 +1085,7 @@ async function home(next = "", silent = false) {
       ? [
           "Overview",
           "Centres",
+          "Subscriptions",
           "Students",
           "Question bank",
 
@@ -713,11 +1096,12 @@ async function home(next = "", silent = false) {
       : role === "reviewer"
         ? ["Question bank"]
         : student
-          ? ["My exams", "My results"]
+          ? [user.personal ? "My practice" : "My exams", "My results"]
           : d.students
             ? [
                 "Students",
                 ...(owner ? ["Schedules"] : []),
+                "Exam room",
                 "Live monitor",
                 "Results",
                 ...(owner ? ["Team"] : []),
@@ -738,17 +1122,30 @@ async function home(next = "", silent = false) {
     "</h1><p>" +
     esc(user.login) +
     " · " +
-    role +
+    (user.personal ? "Personal practice" : role) +
     (owner ? " · " + esc(user.status) : "") +
     "</p></div>" +
     btn("System check", "systemCheck()", "", "monitor-check") +
     "</div>";
   let body = "";
   switch (tab) {
+    case "Subscriptions":
+      body = subscriptions();
+      break;
+    case "Exam room":
+      body = examRoom();
+      break;
+    case "My practice":
+      body = studyHome();
+      break;
     case "Overview":
       body =
         "<div class=tiles>" +
         [
+          [
+            "Practice requests",
+            d.subscriptions.filter((x) => x.status === "Pending").length,
+          ],
           ["Centres", d.users.filter((x) => x.role === "centre").length],
           ["Students", d.users.filter((x) => x.role === "student").length],
           [
@@ -792,6 +1189,8 @@ async function home(next = "", silent = false) {
         break;
       }
       const attempt = d.results.find((x) => x.batchId === b.id);
+      const room = d.room;
+      const ready = room.network && room.approved;
       let actionButton = attempt?.done
         ? primary("View results", "home('My results')")
         : d.server < b.start
@@ -812,7 +1211,21 @@ async function home(next = "", silent = false) {
           "</p><p>" +
           user.subjects.map(esc).join(" · ") +
           "</p>" +
-          actionButton,
+          (attempt?.done
+            ? actionButton
+            : "<p><strong>On-site exam · </strong>" +
+              (ready
+                ? "Network and computer approved"
+                : !room.network
+                  ? "Connect to the registered centre network."
+                  : "Ask your invigilator to approve this browser. Computer code <strong>" +
+                    displayCode(room.code) +
+                    "</strong>") +
+              "</p>" +
+              (ready || d.server < b.start || d.server >= b.end
+                ? actionButton
+                : "") +
+              (!ready ? btn("Check access", "home()") : "")),
       );
       if (d.server < b.start) {
         const due = Date.now() + b.start - d.server;
@@ -854,7 +1267,15 @@ async function home(next = "", silent = false) {
               .filter((r) => r.done)
               .map((r) => [
                 date(r.done),
-                r.mode,
+                esc(r.mode) +
+                  (user.personal
+                    ? "<br>" +
+                      esc(r.subjects.join(", ")) +
+                      " " +
+                      esc(r.studyYear) +
+                      " " +
+                      esc(r.studyTopic)
+                    : ""),
                 r.score + " / " + r.max,
                 '<div class=progress><div style="width:' +
                   (100 * r.score) / r.max +
@@ -1036,14 +1457,18 @@ async function home(next = "", silent = false) {
               ]),
             ),
         ) +
-        card(
-          "<h2>Quick guides</h2>" +
-            row(
-              btn("Taking a mock", 'guide("exam")') +
-                btn("Managing students", 'guide("centre")'),
-            ) +
-            "<p>After a power cut, sign in and resume on the same device. Wait for Saved before changing devices. Contact your centre for a new exam code.</p>",
-        );
+        (user.personal
+          ? card(
+              "<h2>Personal practice</h2><p>Resume an unfinished drill in My practice. Review completed attempts under My results. Renew using the same email address.</p>",
+            )
+          : card(
+              "<h2>Quick guides</h2>" +
+                row(
+                  btn("Taking a mock", 'guide("exam")') +
+                    btn("Managing students", 'guide("centre")'),
+                ) +
+                "<p>After a power cut, sign in and resume on the same device. Wait for Saved before changing devices. Contact your centre for a new exam code.</p>",
+            ));
       break;
   }
   main.innerHTML =
@@ -1054,6 +1479,29 @@ async function home(next = "", silent = false) {
       .join("") +
     "</div>" +
     body;
+  if (
+    d.room &&
+    d.students &&
+    tab === "Students" &&
+    (!d.room.allowedNetwork ||
+      !d.room.stations.some((x) => x.until > Date.now()))
+  )
+    $(".tabs").insertAdjacentHTML(
+      "afterend",
+      card(
+        between(
+          "<strong>Before the exam, check your centre network and computers.</strong>" +
+            btn("Set up exam room", "home('Exam room')"),
+        ),
+      ),
+    );
+  if ($("#roomList")) {
+    loadRequests();
+    poll = setInterval(() => {
+      if ($("#roomList") && Date.now() < d.room.closeAt) loadRequests();
+      else clearInterval(poll);
+    }, 8000);
+  }
   if ($("#students")) students();
   if ($("#results")) showResults();
   if ($("#questions")) questions();
@@ -1077,6 +1525,278 @@ function guide(k) {
       : "After approval, register students individually or by Excel. Open Schedules, choose the students and times, then save to email everyone automatically. Use Schedule again for another sitting.",
   );
 }
+function subscriptions() {
+  const queue = [...d.subscriptions].sort(
+    (a, b) => Number(b.status === "Pending") - Number(a.status === "Pending"),
+  );
+  return card(
+    "<h2>Personal practice · " +
+      queue.filter((x) => x.status === "Pending").length +
+      " pending</h2><p>Simulated payments only. Approval grants 30 days and emails the student. Reissuing a login replaces the password without extending the plan.</p>" +
+      table(
+        "Applicant|Request|Plan|Status|Decision",
+        queue.map((x) => {
+          const person = d.users.find((u) => u.id === x.uid);
+          const button = (label, decision) =>
+            btn(
+              label,
+              "decidePractice(this," + x.id + ",'" + decision + "')",
+              decision === "Approve" ? "primary" : "",
+            );
+          return [
+            esc(x.name) + "<br>" + esc(x.email) + "<br>" + esc(x.phone),
+            esc(x.ref) + "<br>" + date(x.time),
+            money(x.amount) +
+              "<br>" +
+              (x.uid && person?.currentOrder !== x.id
+                ? "Existing account"
+                : "30 days"),
+            x.status +
+              (x.until
+                ? "<br>Until " + date(x.until) + "<br>" + esc(person?.login)
+                : ""),
+            x.status === "Pending"
+              ? row(button("Approve", "Approve") + button("Reject", "Reject"))
+              : person?.currentOrder === x.id && person.until > Date.now()
+                ? button("Reissue login", "Resend")
+                : "—",
+          ];
+        }),
+      ),
+  );
+}
+async function decidePractice(el, id, decision) {
+  if (
+    !confirm(
+      {
+        Approve: "Approve 30 days and email the student?",
+        Reject: "Reject this simulated payment request?",
+        Resend: "Replace the password and email a new temporary password?",
+      }[decision],
+    )
+  )
+    return;
+  await busy(el, async () => {
+    try {
+      const r = await api("practiceDecision", { id, decision });
+      toast(r.emailed ? "Brevo accepted the email." : "Request rejected.");
+    } finally {
+      await home("Subscriptions");
+    }
+  });
+}
+function studyHome() {
+  const done = d.results.filter((x) => x.done),
+    active = d.results.find((x) => !x.done);
+  const weak = new Map();
+  for (const r of done)
+    for (const [topic, count] of Object.entries(r.weak || {}))
+      weak.set(topic, (weak.get(topic) || 0) + count);
+  const retry = done.find((r) => r.correct < r.count);
+  const years = [...new Set(d.catalog.map((x) => x.year).filter(Boolean))]
+    .sort()
+    .reverse();
+  return (
+    card(
+      between(
+        "<div><h2>Personal practice</h2><p>Active until " +
+          date(user.until) +
+          "</p></div>" +
+          (d.renewalPending
+            ? "Renewal pending"
+            : btn("Renew · ₦2,000", "subscribeStudy(user)")),
+      ),
+    ) +
+    (active
+      ? card(
+          between(
+            "<h2>Continue " +
+              esc(active.subjects.join(" · ")) +
+              "</h2>" +
+              primary("Resume", "openExam({})"),
+          ),
+        )
+      : "<div class=studyGrid>" +
+        card(
+          "<h2>Subject drills</h2><p>Choose a subject and topic, set the length and practise with or without a timer.</p>" +
+            primary("Build a drill", "studyDrill()"),
+        ) +
+        card(
+          "<h2>Full UTME mock</h2><p>Use of English and three electives. " +
+            (info.config.english + 3 * info.config.other) +
+            " questions in " +
+            info.config.minutes +
+            " minutes.</p>" +
+            primary("Choose subjects", "studyMock()"),
+        ) +
+        card(
+          "<h2>Corrections</h2><p>Practise missed and skipped questions from your most recent session with mistakes. Review the explanations after you finish.</p>" +
+            (retry
+              ? primary(
+                  "Retry missed questions",
+                  "openExam({mode:'corrections',previous:" + retry.id + "})",
+                )
+              : "<small>Available after your first missed answer.</small>"),
+        ) +
+        card(
+          "<h2>Past questions by year</h2><p>" +
+            (years.length
+              ? "Published years · " +
+                years.join(", ") +
+                "</p>" +
+                primary("Browse years", "studyDrill(true)")
+              : "No year-labelled papers are available yet. Subject drills use the independent practice bank.</p>"),
+        ) +
+        "</div>") +
+    card(
+      between(
+        "<h2>Progress · " +
+          done.length +
+          " completed</h2>" +
+          btn("Review results", "home('My results')"),
+      ) +
+        (done.length
+          ? table(
+              "Session|Subjects|Score|Review",
+              done
+                .slice(0, 5)
+                .map((r) => [
+                  esc(r.mode) + " · " + date(r.done),
+                  esc(r.subjects.join(", ")),
+                  r.score + " / " + r.max,
+                  btn("Review", "api('result',{id:" + r.id + "}).then(result)"),
+                ]),
+            )
+          : "<p>Your recent scores and topics to revisit will appear here.</p>"),
+    ) +
+    (weak.size
+      ? card(
+          "<h2>Topics to revisit</h2>" +
+            table(
+              "Topic|Missed answers|Practise",
+              [...weak]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 8)
+                .map(([topic, n]) => {
+                  let item = d.catalog.find(
+                    (x) => x.topic === topic && !x.year,
+                  );
+                  return [
+                    esc(topic),
+                    n,
+                    !active && item
+                      ? btn(
+                          "Practise",
+                          "studyDrill(false," + JSON.stringify(item) + ")",
+                        )
+                      : "—",
+                  ];
+                }),
+            ),
+        )
+      : "")
+  );
+}
+function studyMock() {
+  form(
+    "Full UTME mock",
+    "<p>Use of English is included. Choose three different electives.</p>" +
+      [1, 2, 3]
+        .map((n) =>
+          select(
+            "s" + n,
+            "Elective " + n,
+            info.subjects.slice(1),
+            info.subjects[n],
+          ),
+        )
+        .join(""),
+    (b) => openExam({ mode: "home", electives: [b.s1, b.s2, b.s3] }),
+    "Start mock",
+  );
+}
+function studyDrill(past = false, initial) {
+  const choices = d.catalog.filter((x) => (past ? x.year : !x.year));
+  const subjects = [...new Set(choices.map((x) => x.subject))].sort();
+  form(
+    past ? "Past questions by year" : "Build a subject drill",
+    select(
+      "subject",
+      "Subject",
+      subjects,
+      initial?.subject || "Use of English",
+    ) +
+      "<div id=yearPick></div><div id=topicPick></div><div id=sizePick></div>" +
+      field(
+        "minutes",
+        "Timer in minutes · 0 for untimed",
+        "number",
+        "0",
+        "min=0 max=180 required",
+      ),
+    (b) =>
+      openExam({
+        ...b,
+        mode: "practice",
+        topic: b.topic === "All topics" ? "" : b.topic,
+      }),
+    "Start practice",
+  );
+  const subject = $("dialog [name=subject]");
+  function updateYear() {
+    const years = [
+      ...new Set(
+        choices.filter((x) => x.subject === subject.value).map((x) => x.year),
+      ),
+    ]
+      .sort()
+      .reverse();
+    $("#yearPick").innerHTML = past ? select("year", "Exam year", years) : "";
+    if (past) $("dialog [name=year]").onchange = updateTopic;
+    updateTopic();
+  }
+  function matches() {
+    return choices.filter(
+      (x) =>
+        x.subject === subject.value &&
+        x.year === ($("dialog [name=year]")?.value || ""),
+    );
+  }
+  function updateTopic() {
+    $("#topicPick").innerHTML = select(
+      "topic",
+      "Topic",
+      [
+        "All topics",
+        ...matches()
+          .map((x) => x.topic)
+          .filter(Boolean)
+          .sort(),
+      ],
+      initial?.topic,
+    );
+    $("dialog [name=topic]").onchange = updateCount;
+    updateCount();
+  }
+  function updateCount() {
+    const topic = $("dialog [name=topic]").value;
+    const max = Math.min(
+      100,
+      matches().find((x) => x.topic === (topic === "All topics" ? "" : topic))
+        .count,
+    );
+    $("#sizePick").innerHTML = field(
+      "count",
+      "Questions · up to " + max,
+      "number",
+      Math.min(10, max),
+      "required min=1 max=" + max,
+    );
+  }
+  subject.onchange = updateYear;
+  updateYear();
+}
+
 function subscription() {
   let s = user.role === "student";
   return (
@@ -1210,7 +1930,9 @@ function students() {
               )
             : x.cid
               ? "Centre #" + x.cid
-              : "Prior booking",
+              : x.personal
+                ? "Personal practice"
+                : "Prior booking",
         ];
       }),
   );

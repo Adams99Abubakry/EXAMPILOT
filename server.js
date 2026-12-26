@@ -216,7 +216,66 @@ function makeApp(snapshot, hosted = false) {
       practice = b.mode === "practice",
       centre = b.mode === "centre",
       batch;
-    if (centre) {
+    if (u.personal && b.mode === "corrections") {
+      const prior = get("run", b.previous);
+      check(
+        prior && prior.uid === u.id && prior.done && !prior.cid,
+        "Choose your own completed practice session.",
+      );
+      const missed = full(prior)
+        .paper.filter((q, i) => q.key !== prior.answers[i])
+        .map((q) => {
+          const a = q.a.slice();
+          a.unshift(a.splice(q.key, 1)[0]);
+          return { ...q, a };
+        });
+      check(missed.length, "All answers were correct.");
+      return atomic(() =>
+        save("run", {
+          uid: u.id,
+          cid: null,
+          mode: "Corrections",
+          subjects: [...new Set(missed.map((q) => q.s))],
+          paperId: save("paper", { items: paper(shuffle(missed)) }).id,
+          count: missed.length,
+          answers: {},
+          flags: {},
+          minutes: 0,
+          seen: now(),
+        }),
+      );
+    }
+    if (u.personal) {
+      check(
+        !centre && ["practice", "home"].includes(b.mode) && u.until > now(),
+        "Choose a practice activity.",
+      );
+      if (practice) {
+        check(
+          subjects.includes(b.subject) &&
+            Number.isInteger(+b.count) &&
+            +b.count >= 1 &&
+            +b.count <= 100 &&
+            Number.isInteger(+b.minutes) &&
+            +b.minutes >= 0 &&
+            +b.minutes <= 180,
+          "Check the subject, length and timer.",
+        );
+        check(
+          !b.year || /^(19|20)\d{2}$/.test(String(b.year)),
+          "Invalid paper year",
+        );
+      } else {
+        check(
+          Array.isArray(b.electives) &&
+            b.electives.length === 3 &&
+            new Set(b.electives).size === 3 &&
+            b.electives.every((s) => subjects.slice(1).includes(s)),
+          "Choose three different electives.",
+        );
+        u = { ...u, subjects: [subjects[0], ...b.electives] };
+      }
+    } else if (centre) {
       batch = get("batch", u.examId);
       check(
         active(c) &&
@@ -246,7 +305,7 @@ function makeApp(snapshot, hosted = false) {
           q.s === s &&
           (!practice ||
             ((!b.topic || b.topic === q.topic) &&
-              (!b.year || q.year === b.year))),
+              (!b.year || String(q.year) === String(b.year)))),
       )) {
         let key = q.passage || q.id;
         if (!groups.has(key)) groups.set(key, []);
@@ -281,13 +340,19 @@ function makeApp(snapshot, hosted = false) {
         uid: u.id,
         cid: centre ? c.id : null,
         batchId: batch?.id,
-        mode: centre
-          ? "Centre mock"
-          : practice
-            ? "Practice"
-            : u.cid
-              ? "Home mock"
-              : "UTME mock",
+        studyYear: practice ? b.year || "" : undefined,
+        studyTopic: practice ? b.topic || "" : undefined,
+        mode: u.personal
+          ? practice
+            ? "Subject practice"
+            : "Personal mock"
+          : centre
+            ? "Centre mock"
+            : practice
+              ? "Practice"
+              : u.cid
+                ? "Home mock"
+                : "UTME mock",
         subjects: practice ? [b.subject] : u.subjects,
         paperId: save("paper", { items: paper(p) }).id,
         count: p.length,
@@ -557,10 +622,27 @@ function makeApp(snapshot, hosted = false) {
     });
     next();
   });
-  if (!hosted) app.use(express.static("public"));
+  if (!hosted) {
+    app.get(["/student", "/practice", "/centre", "/admin"], (req, res) =>
+      res.sendFile(require("node:path").join(__dirname, "public/index.html")),
+    );
+    app.use(express.static("public"));
+  }
   app.use(express.json({ limit: "24mb" }));
   app.use("/icons", express.static("node_modules/lucide-static/icons"));
   app.get("/health", (_, res) => res.json({ ok: !!cfg() }));
+  const roomLists = new Map();
+  app.locals.stationQueue = {
+    async add(key, code) {
+      for (const [k, v] of roomLists) if (v.until < now()) roomLists.delete(k);
+      if (!roomLists.has(key))
+        roomLists.set(key, { until: now() + 900000, codes: new Set() });
+      roomLists.get(key).codes.add(code);
+    },
+    async codes(key) {
+      return [...(roomLists.get(key)?.codes || [])];
+    },
+  };
   app.post("/api/:action", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const a = req.params.action,
@@ -570,6 +652,70 @@ function makeApp(snapshot, hosted = false) {
       cookie = req.headers.cookie?.match(/(?:^|; )ep=(\d+)\.([a-f0-9]+)/),
       u = cookie && get("user", cookie[1]);
     check(req.is("application/json"));
+    // Use the platform-supplied client address on Vercel. Local servers trust only the socket.
+    const rawIP = hosted
+      ? String(req.headers["x-vercel-forwarded-for"] || "")
+          .split(",")[0]
+          .trim()
+      : req.socket.remoteAddress;
+    function networkOf(ip) {
+      if (!ip) return "";
+      if (ip.startsWith("::ffff:") && require("node:net").isIPv4(ip.slice(7)))
+        return ip.slice(7);
+      if (require("node:net").isIPv4(ip)) return ip;
+      if (!require("node:net").isIPv6(ip)) return "";
+      const [l, r] = new URL("http://[" + ip + "]/").hostname
+        .slice(1, -1)
+        .split("::");
+      const left = l ? l.split(":") : [],
+        right = r ? r.split(":") : [];
+      return (
+        [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
+          .slice(0, 4)
+          .join(":") + "::/64"
+      );
+    }
+    const network = networkOf(rawIP);
+    function stationCode(issue = false) {
+      let key = req.headers.cookie?.match(
+        /(?:^|; *)epstation=([a-f0-9]{48})(?:;|$)/,
+      )?.[1];
+      if (!key && issue) {
+        key = token();
+        res.cookie("epstation", key, {
+          httpOnly: true,
+          secure: hosted || !test,
+          sameSite: "strict",
+          maxAge: 180 * day,
+          path: "/",
+        });
+      }
+      return key
+        ? hash("exam-station:" + key)
+            .slice(0, 12)
+            .toUpperCase()
+        : "";
+    }
+    if (a === "stationCode")
+      return send({ code: stationCode(true), networkDetected: !!network });
+    if (a === "joinRoom") {
+      const room = all("venue").find(
+        (x) => x.setup && x.setup === b.setup && x.closeAt > now(),
+      );
+      check(
+        room &&
+          network &&
+          room.network === network &&
+          active(get("user", room.cid)),
+        "Setup is closed or this device is outside the registered network.",
+      );
+      const code = stationCode(true);
+      const approved = all("station").some(
+        (x) => x.cid === room.cid && x.code === code && x.until > now(),
+      );
+      if (!approved) await app.locals.stationQueue.add(hash(room.setup), code);
+      return send({ code, approved });
+    }
     function login(x) {
       let t = token();
       x.session = hash(t);
@@ -595,7 +741,16 @@ function makeApp(snapshot, hosted = false) {
     }
     const auth =
       u && u.session === hash(cookie[2]) && u.expires > now() && !u.blocked;
-    if (["login", "signup", "verifyCentre", "reset", "guest"].includes(a)) {
+    if (
+      [
+        "login",
+        "signup",
+        "verifyCentre",
+        "reset",
+        "guest",
+        "applyPractice",
+      ].includes(a)
+    ) {
       let k =
           req.ip + a + (["login", "reset"].includes(a) ? norm(b.login) : ""),
         v = attempts.get(k) || { n: 0, until: now() + 600000 };
@@ -648,7 +803,7 @@ function makeApp(snapshot, hosted = false) {
         qcols,
         test: mockPay,
         gateway: !!E.PAYSTACK_SECRET || mockPay,
-        user: auth ? clean(u) : null,
+        user: auth && (!u.personal || u.until > now()) ? clean(u) : null,
         config: cfg(),
         centres: all("user")
           .filter((x) => x.role === "centre" && active(x))
@@ -719,6 +874,45 @@ function makeApp(snapshot, hosted = false) {
           done: now(),
         }),
       );
+    }
+
+    if (a === "applyPractice") {
+      const email = norm(b.email),
+        name = String(b.name || "").trim(),
+        phone = String(b.phone || "").trim();
+      check(
+        emailOK(email) &&
+          name.length >= 3 &&
+          name.length <= 100 &&
+          !/[<>\r\n]/.test(name) &&
+          /^[+0-9 ()-]{7,22}$/.test(phone) &&
+          phone.replace(/\D/g, "").length >= 7,
+        "Enter your full name, phone and a valid email.",
+      );
+      check(b.confirmed === true, "Confirm the simulated payment to continue.");
+      const existing = all("user").find((x) => x.personal && x.email === email);
+      check(
+        !existing || existing.until <= now() || (auth && u.id === existing.id),
+        "Your subscription is active. Sign in to renew.",
+      );
+      check(
+        !all("subscription").some(
+          (x) => x.email === email && x.status === "Pending",
+        ),
+        "A request for this email is awaiting approval.",
+      );
+      const record = save("subscription", {
+        email,
+        name,
+        phone,
+        uid: existing?.id,
+        amount: 2000,
+        simulated: true,
+        status: "Pending",
+        time: now(),
+        ref: "SIM-" + crypto.randomBytes(6).toString("hex").toUpperCase(),
+      });
+      return send({ ref: record.ref });
     }
     if (a === "signup") {
       let { name, address, state, lga, contact, phone, email, pw } = b;
@@ -810,7 +1004,7 @@ function makeApp(snapshot, hosted = false) {
     if (a === "login" || a === "reset") {
       let x = find(b.login);
       if (a === "reset") {
-        check(x?.pw, "Unknown staff email");
+        check(x?.pw && !x.personal, "Unknown staff email");
         if (!b.code) {
           let code = String(crypto.randomInt(100000, 1000000));
           x.otp = { key: hash(code), until: now() + 600000 };
@@ -840,6 +1034,31 @@ function makeApp(snapshot, hosted = false) {
         return send();
       }
       check(x && !x.blocked, "Invalid credentials or locked account");
+      if (b.portal)
+        check(
+          b.portal ===
+            (x.personal
+              ? "practice"
+              : x.role === "reviewer"
+                ? "admin"
+                : x.role === "invigilator"
+                  ? "centre"
+                  : x.role),
+          "Use the correct login for this account.",
+        );
+      if (x.personal) {
+        check(
+          x.pw &&
+            typeof b.pw === "string" &&
+            password(b.pw, x.pw.split(":")[0]) === x.pw,
+          "Invalid student ID or password.",
+        );
+        check(
+          x.until > now(),
+          "Subscription expired. Renew using your registered email.",
+        );
+        return login(x);
+      }
       if (x.role === "student") {
         const code = String(b.pw || "")
           .trim()
@@ -891,6 +1110,38 @@ function makeApp(snapshot, hosted = false) {
       res.clearCookie("ep");
       return send();
     }
+    if (u.personal) {
+      check(
+        u.until > now(),
+        "Practice subscription expired. Sign out and renew.",
+      );
+      if (a === "setPracticePassword") {
+        check(
+          u.temporary &&
+            typeof b.pw === "string" &&
+            b.pw.length >= 10 &&
+            b.pw.length <= 128 &&
+            password(b.pw, u.pw.split(":")[0]) !== u.pw,
+          "Choose a different password of 10 to 128 characters.",
+        );
+        u.pw = password(b.pw);
+        u.temporary = false;
+        return login(u);
+      }
+      check(!u.temporary, "Set your own password first.");
+      check(
+        [
+          "open",
+          "begin",
+          "sync",
+          "dashboard",
+          "result",
+          "ticket",
+          "photo",
+        ].includes(a),
+        "Unavailable for personal accounts.",
+      );
+    }
     if (u.cid && u.role === "student")
       check(
         u.accessDigest &&
@@ -911,6 +1162,132 @@ function makeApp(snapshot, hosted = false) {
       c = get("user", cid),
       own = (x) => x.cid === cid,
       target = get("user", id);
+    const venue = cid && all("venue").find(own);
+    const allowedNetwork = !!network && venue?.network === network;
+    const stations = cid ? all("station").filter(own) : [];
+    const approvedStation = stations.find(
+      (x) => x.code === stationCode() && x.until > now(),
+    );
+    const hasSetup = venue?.setup && venue.closeAt > now();
+    if (
+      staff &&
+      active(c) &&
+      ["startSetup", "closeSetup", "pendingStations", "approveGroup"].includes(
+        a,
+      )
+    ) {
+      check(allowedNetwork, "Connect to the registered centre network.");
+      if (a === "startSetup" || a === "closeSetup") {
+        check(centre, "Only the manager can open or close setup.");
+        if (a === "startSetup")
+          check(!hasSetup, "Setup already open. Refresh the page.");
+        venue.setup = a === "startSetup" ? token() : null;
+        venue.closeAt = venue.setup ? now() + 900000 : 0;
+        venue.processed = [];
+        save("venue", venue);
+        save("log", { actor: u.login, action: a, target: cid, time: now() });
+        return send();
+      }
+      check(
+        hasSetup && b.setup === venue.setup,
+        "Setup ended. Refresh Exam room.",
+      );
+      const queued = (
+        await app.locals.stationQueue.codes(hash(venue.setup))
+      ).filter(
+        (code) =>
+          !venue.processed.includes(code) &&
+          !stations.some((x) => x.code === code && x.until > now()),
+      );
+      if (a === "pendingStations") return send({ codes: queued });
+      check(
+        Array.isArray(b.codes) &&
+          b.codes.length > 0 &&
+          b.codes.length <= 350 &&
+          new Set(b.codes).size === b.codes.length &&
+          b.codes.every((k) => queued.includes(k)),
+        "Select up to 350 current requests. Refresh if the list changed.",
+      );
+      atomic(() => {
+        for (const code of b.codes) {
+          save("station", {
+            id: stations.find((x) => x.code === code)?.id,
+            cid,
+            code,
+            label: "PC " + code.slice(-6),
+            by: u.login,
+            approved: now(),
+            until: now() + 180 * day,
+          });
+        }
+        venue.processed.push(...b.codes);
+        save("venue", venue);
+        save("log", {
+          actor: u.login,
+          action: "Approved " + b.codes.length + " computers",
+          target: cid,
+          time: now(),
+        });
+      });
+      return send();
+    }
+    function roomCheck() {
+      check(
+        active(c) && allowedNetwork,
+        "Exam room: connect to the registered centre network and ask the manager to check it.",
+      );
+      check(
+        approvedStation,
+        "Exam room: this browser needs approval by the centre.",
+      );
+    }
+    if (
+      staff &&
+      active(c) &&
+      ["registerNetwork", "approveStation", "revokeStation"].includes(a)
+    ) {
+      check(network, "Unable to detect the public network address.");
+      if (a === "registerNetwork") {
+        check(
+          centre && b.confirm === network,
+          "Only a centre manager can confirm the detected network. Reload and check the address.",
+        );
+        save("venue", { id: venue?.id, cid, network, updated: now() });
+      } else if (a === "approveStation") {
+        check(allowedNetwork, "Connect to the registered centre network.");
+        const code = String(b.code || "")
+            .replace(/[- ]/g, "")
+            .toUpperCase(),
+          label = String(b.label || "").trim();
+        check(
+          /^[0-9A-F]{12}$/.test(code) && label && label.length <= 60,
+          "Enter the computer name and its 12-character code.",
+        );
+        const prior = stations.find((x) => x.code === code);
+        check(
+          !stations.some(
+            (x) => x.label === label && x.code !== code && x.until > now(),
+          ),
+          "This station name is in use. Revoke the old browser or choose a different name.",
+        );
+        save("station", {
+          id: prior?.id,
+          cid,
+          code,
+          label,
+          by: u.login,
+          approved: now(),
+          until: now() + 180 * day,
+        });
+      } else {
+        const entry = stations.find((x) => x.id === id);
+        check(entry);
+        db.prepare("delete from data where id=? and k='station'").run(id);
+      }
+      save("log", { actor: u.login, action: a, target: cid, time: now() });
+      return send();
+    }
+    if (student && u.cid && ["open", "sync", "begin"].includes(a)) roomCheck();
     if (!student && a !== "dashboard")
       save("log", {
         actor: u.login,
@@ -942,6 +1319,7 @@ function makeApp(snapshot, hosted = false) {
       };
       if (admin)
         Object.assign(d, {
+          subscriptions: all("subscription").reverse(),
           users: all("user").map(clean),
           results: all("run").map(expire).map(summary),
           pins: all("pin"),
@@ -952,6 +1330,22 @@ function makeApp(snapshot, hosted = false) {
           ...q,
           hasPhoto: !!photo,
         }));
+      if (staff && active(c))
+        d.room = {
+          network,
+          registered: venue?.network,
+          setup: allowedNetwork && hasSetup ? venue.setup : null,
+          closeAt: venue?.closeAt,
+          allowedNetwork: !!allowedNetwork,
+          stations,
+          code: stationCode(true),
+        };
+      if (student && u.cid)
+        d.room = {
+          network: !!allowedNetwork,
+          approved: !!approvedStation,
+          code: stationCode(true),
+        };
       if (staff) d.centreActive = active(c);
 
       if (staff && active(c))
@@ -974,6 +1368,35 @@ function makeApp(snapshot, hosted = false) {
             .filter((x) => own(x) && x.id === u.examId)
             .map(({ id, start, end, name }) => ({ id, start, end, name })),
         });
+      if (u.personal) {
+        const counts = new Map(),
+          seen = new Set();
+        for (const q of all("q").filter((q) => q.status === "Published")) {
+          const year = /^(19|20)\d{2}$/.test(String(q.year))
+            ? String(q.year)
+            : "";
+          for (const y of year ? ["", year] : [""])
+            for (const topic of ["", q.topic]) {
+              const k = JSON.stringify([q.s, y, topic]),
+                identity =
+                  k + JSON.stringify(q.concept || [q.passage || "", q.q]);
+              if (seen.has(identity)) continue;
+              seen.add(identity);
+              const item = counts.get(k) || {
+                subject: q.s,
+                year: y,
+                topic,
+                count: 0,
+              };
+              item.count++;
+              counts.set(k, item);
+            }
+        }
+        d.catalog = [...counts.values()];
+        d.renewalPending = all("subscription").some(
+          (r) => r.uid === u.id && r.status === "Pending",
+        );
+      }
       return send(d);
     }
     if (a === "diagram") {
@@ -1048,6 +1471,99 @@ function makeApp(snapshot, hosted = false) {
       return send();
     }
     if (admin) {
+      if (a === "practiceDecision") {
+        const request = get("subscription", id);
+        check(
+          request && ["Approve", "Reject", "Resend"].includes(b.decision),
+          "Invalid subscription request.",
+        );
+        const resend = b.decision === "Resend";
+        check(
+          request.status === (resend ? "Approved" : "Pending"),
+          "This request has already been processed.",
+        );
+        if (b.decision === "Reject") {
+          request.status = "Rejected";
+          request.decided = now();
+          save("subscription", request);
+          return send();
+        }
+        let person = request.uid ? get("user", request.uid) : null;
+        if (person)
+          check(
+            person.personal && person.email === request.email,
+            "Account mismatch",
+          );
+        if (resend)
+          check(
+            person && person.currentOrder === id && person.until > now(),
+            "Use the latest active subscription.",
+          );
+        const fresh = !person;
+        if (fresh) {
+          let login;
+          do {
+            login = "ep-" + crypto.randomBytes(6).toString("hex");
+          } while (find(login));
+          person = {
+            role: "student",
+            personal: true,
+            login,
+            name: request.name,
+            email: request.email,
+            phone: request.phone,
+          };
+        }
+        if (!resend) {
+          person.until = Math.max(now(), person.until || 0) + 30 * day;
+          person.currentOrder = id;
+          request.status = "Approved";
+          request.decided = now();
+          request.until = person.until;
+        }
+        let temporary;
+        if (fresh || resend || person.temporary) {
+          temporary = crypto.randomBytes(15).toString("base64url");
+          person.pw = password(temporary);
+          person.temporary = true;
+          delete person.session;
+          delete person.expires;
+        }
+        request.uid = save("user", person).id;
+        save("subscription", request);
+        const until =
+          new Date(person.until).toLocaleString("en-GB", {
+            timeZone: "Africa/Lagos",
+          }) + " WAT";
+        const deliver = async () => {
+          try {
+            await mail(
+              person.email,
+              "ExamPilot · Personal practice access",
+              [
+                "Dear " + person.name + ",",
+                "Your personal practice subscription is active until " +
+                  until +
+                  ".",
+                "Student ID: " + person.login,
+                temporary
+                  ? "Temporary password: " + temporary
+                  : "Continue with your existing password.",
+                site + "/practice",
+                "Simulated payment. No money was collected.",
+              ].join("\n"),
+              require("./email").practice(person, temporary, until),
+            );
+          } catch {
+            throw Error(
+              "Brevo delivery unconfirmed. Access is approved. Use Reissue login under Subscriptions.",
+            );
+          }
+        };
+        if (hosted) res.locals.deliver = deliver;
+        else await deliver();
+        return send({ emailed: true });
+      }
       if (a === "config") {
         let v = cfg();
         for (let k of ["price", "english", "other", "minutes"]) {
@@ -1218,6 +1734,7 @@ function makeApp(snapshot, hosted = false) {
             [
               "Dear " + target.name + ",",
               c.name + " has scheduled your exam: " + session.name + ".",
+              "Attend your CBT centre. Only approved browsers on the centre network can open the exam.",
               "JAMB: " + target.login,
               "Code: " + pin,
               "Keep this PIN until your scheduled exam. It stays valid while you wait and allows one attempt during the exam window.",
@@ -1417,8 +1934,19 @@ function makeApp(snapshot, hosted = false) {
       }
     }
     if (student) {
+      check(
+        ["open", "begin", "sync", "result"].includes(a),
+        "Unknown exam operation",
+      );
       if (a === "open") {
-        check(["practice", "home", "centre", undefined].includes(b.mode));
+        if (u.personal)
+          check(
+            !b.mode || ["practice", "home", "corrections"].includes(b.mode),
+          );
+        check(
+          (u.personal && b.mode === "corrections") ||
+            ["practice", "home", "centre", undefined].includes(b.mode),
+        );
         let r = runs("uid", u.id)
           .map(expire)
           .find((x) => !x.done);
@@ -1426,6 +1954,8 @@ function makeApp(snapshot, hosted = false) {
           db.prepare("delete from data where id in (?,?)").run(r.id, r.paperId);
           r = null;
         }
+        if (r && u.personal && b.mode)
+          check(false, "Resume your unfinished session first.");
         if (!r) {
           check(b.mode, "No unfinished exam");
           r = build(u, b, c);
@@ -1463,7 +1993,7 @@ function makeApp(snapshot, hosted = false) {
                 .get(cid, now()).n < 350,
               "Centre at capacity",
             );
-          } else {
+          } else if (!u.personal) {
             check(
               u.left > 0 && (u.cid ? u.until > now() : u.scheduledAt <= now()),
               "Subscription expired or no remaining sessions.",
@@ -1473,6 +2003,7 @@ function makeApp(snapshot, hosted = false) {
           }
           r.start = now();
           r.deadline = r.minutes ? now() + r.minutes * 60000 : 8640000000000000;
+          if (u.personal) r.deadline = Math.min(r.deadline, u.until);
           if (r.cid)
             r.deadline = Math.min(r.deadline, get("batch", r.batchId).end);
           save("run", r);

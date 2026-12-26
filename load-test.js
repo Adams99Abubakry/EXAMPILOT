@@ -26,15 +26,18 @@ let child = spawn(process.execPath, ["-r", dir + "/mailer.cjs", "server.js"], {
   stdio: ["ignore", "pipe", "inherit"],
 });
 function client() {
-  let cookie = "";
+  const jar = new Map();
   return async (a, b = {}, bad = false) => {
     let r = await fetch("http://127.0.0.1:" + port + "/api/" + a, {
       method: "POST",
-      headers: { cookie, "Content-Type": "application/json" },
+      headers: {
+        cookie: [...jar.values()].join("; "),
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify(b),
     });
-    if (r.headers.get("set-cookie"))
-      cookie = r.headers.get("set-cookie").split(";")[0];
+    for (const line of r.headers.getSetCookie())
+      jar.set(line.split("=")[0], line.split(";")[0]);
     let j = await r.json();
     assert.equal(r.ok, !bad, a + " " + j.error);
     return j;
@@ -161,6 +164,12 @@ async function test() {
       "ms",
     );
   }
+  await c("registerNetwork", { confirm: (await c("dashboard")).room.network });
+  for (const user of users)
+    await c("approveStation", {
+      label: user.login,
+      code: (await user.call("stationCode")).code,
+    });
   await wave("350 logins", (u) => u.call("login", u));
   const sets = new Set();
   await wave("350 papers", async (u) => {

@@ -1,5 +1,5 @@
 const makeApp = require("../server");
-const { get, put, head, BlobNotFoundError } = require("@vercel/blob");
+const { get, put, head, list, BlobNotFoundError } = require("@vercel/blob");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { createHash } = require("node:crypto");
 const root = "exams-v3/";
@@ -127,6 +127,20 @@ module.exports = async (req, res) => {
     }
     store = makeApp(snapshot, true);
     const { app, db, pending } = store;
+    // Separate, short-lived setup lists avoid concurrent writes to the school registry.
+    app.locals.stationQueue = {
+      async add(key, code) {
+        const path = "station-requests/" + key + "/" + code;
+        if (!(await read(path)).value) await write(path, { requested: true });
+      },
+      async codes(key) {
+        const prefix = root + "station-requests/" + key + "/";
+        const result = await list({ prefix, limit: 1000 });
+        return result.blobs
+          .map((b) => b.pathname.slice(prefix.length))
+          .filter((s) => /^[A-F0-9]{12}$/.test(s));
+      },
+    };
     if (split)
       db.exec("insert or ignore into data values(100000000,'boundary','{}')");
     for (let [k, v] of pending) if (v.until < Date.now()) pending.delete(k);
