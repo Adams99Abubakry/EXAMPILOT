@@ -1,3 +1,4 @@
+/* Classroom photograph: https://www.pexels.com/photo/man-in-blue-suit-jacket-using-macbook-pro-9159001/ */
 @font-face {
   font-family: Academy;
   src: url(serif.woff2);
@@ -100,8 +101,7 @@ nav button:not(.plain) {
 }
 .cover {
   position: relative;
-  background: #062f27 url(campus.webp) no-repeat center bottom;
-  background-size: 100% auto;
+  background: #062f27;
   color: #fff9e8;
   padding: 6vh 0 0 12%;
   isolation: isolate;
@@ -112,7 +112,10 @@ nav button:not(.plain) {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(#062e26cc, #052f27aa 32%, transparent 55%);
+  top: 43%;
+  background:
+    linear-gradient(#062f27, #062f27dc 13%, #062f2714 42%),
+    url(cbt-exam.webp) 50% center / cover no-repeat;
 }
 .cover .brand {
   font-size: 35px;
@@ -401,7 +404,7 @@ footer {
 .hero {
   background:
     linear-gradient(90deg, #09382f 20%, #09382fee 48%, #09382f55),
-    url(campus.webp) right 66% / 54% auto no-repeat,
+    url(cbt-exam.webp) right 31% / 54% auto no-repeat,
     #09382f;
   border: none;
   color: #fff9ed;
@@ -482,7 +485,6 @@ aside {
 }
 @media (min-width: 761px) and (max-aspect-ratio: 6/5) {
   .cover {
-    background-size: auto 72%;
     padding-left: 8%;
   }
   .facts {
@@ -494,9 +496,6 @@ aside {
   }
 }
 @media (min-width: 761px) and (min-aspect-ratio: 17/10) {
-  .cover {
-    background-size: 100% 90%;
-  }
   .titleblock {
     margin-top: 6vh;
   }
@@ -508,11 +507,13 @@ aside {
   .cover {
     height: 190px;
     padding: 25px 6%;
-    background-size: 65% auto;
-    background-position: right 65%;
   }
   .cover:before {
-    background: linear-gradient(90deg, #062f27 32%, #062f2720 95%);
+    top: 0;
+    background:
+      linear-gradient(90deg, #062f27 40%, #062f27db 52%, #062f2715 76%),
+      linear-gradient(#062f27 15%, transparent 44%),
+      url(cbt-exam.webp) right -32px top 32px / max(66%, 260px) auto no-repeat;
   }
   .cover .brand,
   .brand {
@@ -648,9 +649,7 @@ nav .plain .icon {
   .hero .clock {
     padding: 6px;
   }
-  .cover {
-    background-size: 72% auto;
-  }
+
   .panel .steps span {
     font-size: 11px;
   }
