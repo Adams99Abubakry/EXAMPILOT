@@ -400,7 +400,7 @@ function render() {
     `
 <div class=layout><div><section class="card exam">
 <div class="strip between"><strong>Question ${ids.indexOf(index) + 1} <span class=muted>of ${ids.length}</span></strong>${row(btn(flags[index] ? "Marked" : "Mark", "flag()", flags[index] ? "marked" : "", "flag") + btn("Calculator", "calc()", "soft", "calculator"))}</div>
-<div class=pad>${q.passage ? card(esc(q.passage)) : ""}${q.photo ? '<img class=photo src="' + esc(q.photo) + '" onclick="zoom()">' : ""}
+<div class=pad>${q.passage ? card(esc(q.passage).replaceAll("\n", "<br>")) : ""}${q.photo ? '<img class=photo src="' + esc(q.photo) + '" onclick="zoom()">' : ""}
 ${q.hint ? "<p class=prompt>" + esc(q.hint) + "</p>" : ""}<div class=question>${esc(q.q).replace("reluctant", "<u>reluctant</u>")}</div>
 ${q.a.map((x, i) => btn("<b>" + "ABCD"[i] + "</b>" + esc(x), "answer(" + i + ")", "option " + (answers[index] === i ? "selected" : ""))).join("")}</div>
 <div class="bottom between"><button ${index ? "" : "disabled"} onclick="go(index-1)">${icon("arrow-left")}Previous</button><small id=connection></small>${index === paper.length - 1 ? primary("Finish", "confirmEnd()") : primary("Next " + icon("arrow-right"), "go(index+1)")}</div></section>
@@ -657,6 +657,7 @@ function result(r) {
             ". " +
             esc(q.q) +
             "</h3>" +
+            (q.passage ? "<p>" + esc(q.passage) + "</p>" : "") +
             (q.photo ? '<img class=photo src="' + esc(q.photo) + '">' : "") +
             "<p>Your answer · " +
             esc(q.a[r.answers[i]] ?? "Skipped") +
@@ -984,12 +985,12 @@ async function home(next = "", silent = false) {
         ) +
           field(
             "search",
-            "Search by subject, topic, status or question",
+            "Search by subject, topic, year, status or question",
             "search",
             "",
             'oninput="questions()"',
           ) +
-          "<div id=questions></div>",
+          "<p>Sample and original practice questions are independent exercises. A year label alone does not verify an official past question.</p><div id=questions></div>",
       );
       break;
     case "Settings":
@@ -1541,16 +1542,20 @@ function questions() {
       .slice()
       .reverse()
       .filter((x) =>
-        [x.s, x.q, x.topic, x.status].join(" ").toLowerCase().includes(q),
+        [x.s, x.q, x.topic, x.year, x.status]
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
       );
   $("#questions").innerHTML =
     table(
-      "Subject|Question|Status|Review",
+      "Subject|Question|Source / year|Status|Review",
       arr
         .slice(0, limit)
         .map((x) => [
           esc(x.s),
           esc(x.q),
+          esc(x.year || "Unspecified"),
           esc(x.status),
           btn("View", "review(" + x.id + ")"),
         ]),

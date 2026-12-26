@@ -76,6 +76,44 @@ async function purchase(call, kind, qty = 1) {
   await call("verify", { id: p.id });
 }
 async function run() {
+  const { subjects, bank } = require("./seed"),
+    { items, english, elective } = require("./utme");
+  const catalog = bank.concat(items).map((q, id) => ({ ...q, id }));
+  for (const q of catalog)
+    assert(
+      q.a.length === 4 &&
+        new Set(q.a).size === 4 &&
+        q.why &&
+        q.a.every(Boolean),
+      q.q,
+    );
+  const shuffle = (arr) => arr.sort(() => Math.random() - 0.5);
+  for (const s of subjects.slice(1)) {
+    const seen = new Set();
+    const pool = catalog
+      .filter((q) => q.s === s)
+      .filter((q) => {
+        const key = q.concept || q.q;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    const set = elective(pool, 40, shuffle);
+    assert.equal(set.length, 40);
+    assert.equal(
+      new Set(set.map((q) => q.q.replace(/[0-9]+/g, "#"))).size,
+      40,
+      s,
+    );
+  }
+  console.log(
+    "Checked " +
+      catalog.length +
+      " items across " +
+      subjects.length +
+      " subjects",
+  );
+
   const admin = client(),
     c = client(),
     s = client(),
@@ -207,6 +245,11 @@ async function run() {
   clock = batch.start;
   let r = await s("open", { mode: "centre" });
   assert.equal(r.paper.length, 180);
+  assert.equal(r.paper.filter((q) => q.passage).length, 25);
+  assert.equal(r.paper.filter((q) => q.topic === "Cloze").length, 10);
+  assert.equal(r.paper.filter((q) => q.s === "Use of English").length, 60);
+  assert.equal(r.paper.filter((q) => q.topic === "Emphatic stress").length, 2);
+
   assert(!r.paper.some((q) => "key" in q));
   let start = await s("begin", { id: r.id });
   await s("sync", { id: r.id, answers: { 0: 2 }, flags: {} });

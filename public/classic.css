@@ -1,4 +1,3 @@
-/* Classroom photograph: https://www.pexels.com/photo/man-in-blue-suit-jacket-using-macbook-pro-9159001/ */
 @font-face {
   font-family: Academy;
   src: url(serif.woff2);
@@ -115,7 +114,7 @@ nav button:not(.plain) {
   top: 43%;
   background:
     linear-gradient(#062f27, #062f27dc 13%, #062f2714 42%),
-    url(cbt-exam.webp) 50% center / cover no-repeat;
+    url(cbt-exam.webp) 68% center / cover no-repeat;
 }
 .cover .brand {
   font-size: 35px;
@@ -513,7 +512,7 @@ aside {
     background:
       linear-gradient(90deg, #062f27 40%, #062f27db 52%, #062f2715 76%),
       linear-gradient(#062f27 15%, transparent 44%),
-      url(cbt-exam.webp) right -32px top 32px / max(66%, 260px) auto no-repeat;
+      url(cbt-exam.webp) right 0 top 22px / max(77%, 300px) auto no-repeat;
   }
   .cover .brand,
   .brand {

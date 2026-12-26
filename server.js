@@ -132,6 +132,12 @@ function makeApp(snapshot, hosted = false) {
         );
       }
     });
+  const syllabus = require("./utme");
+  if (!all("edition").some((e) => e.name === "ep-utme-1"))
+    atomic(() => {
+      for (const item of syllabus.items) save("q", { ...item });
+      save("edition", { name: "ep-utme-1" });
+    });
   const active = (c) => c?.status === "Approved" && !c.blocked,
     clean = ({ pw, pin, session, accessDigest, otp, photo, ...u }) => ({
       ...u,
@@ -250,31 +256,15 @@ function makeApp(snapshot, hosted = false) {
       let pool = shuffle([...groups.values()])
         .flat()
         .filter((q) => {
-          let key = q.concept || q.q;
+          let key = q.concept || (q.passage || "") + "|" + q.q;
           if (concepts.has(key)) return false;
           concepts.add(key);
           return true;
         });
-      // Encode the unique student record number through complementary selections.
-      // Under the standard English allocation, one member of each pair is present.
-      if (!practice && i === 0 && n >= 20 && pool.length >= n + 20) {
-        const canonical = pool
-          .filter((q) => !q.passage)
-          .sort((a, b) => a.id - b.id)
-          .slice(0, 40);
-        if (canonical.length === 40) {
-          const exclude = new Set(
-            canonical.filter(
-              (q, j) => j % 2 !== ((u.id >> Math.floor(j / 2)) & 1),
-            ),
-          );
-          const required = canonical.filter((q) => !exclude.has(q));
-          const tail = pool
-            .filter((q) => !canonical.includes(q))
-            .slice(0, n - 20);
-          pool = shuffle([...required, ...tail]);
-        }
-      }
+      if (!practice && i === 0 && n === 60)
+        pool = syllabus.english(pool, shuffle, batch, u.id);
+      else if (!practice && !pool.some((q) => q.passage))
+        pool = syllabus.elective(pool, n, shuffle);
       check(
         Number.isInteger(n) && n > 0 && n <= pool.length,
         s +

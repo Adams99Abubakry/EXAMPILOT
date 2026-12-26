@@ -162,12 +162,21 @@ async function test() {
     );
   }
   await wave("350 logins", (u) => u.call("login", u));
+  const sets = new Set();
   await wave("350 papers", async (u) => {
     let r = await u.call("open", { mode: "centre" });
     assert.equal(r.paper.length, 180);
     assert(!("key" in r.paper[0]));
+    sets.add(
+      r.paper
+        .map((q) => q.id)
+        .sort((a, b) => a - b)
+        .join(","),
+    );
     u.id = r.id;
   });
+  assert.equal(sets.size, 350);
+  console.log("350 distinct sets ignoring order");
   await wave("350 starts", (u) => u.call("begin", { id: u.id }));
   for (let i = 0; i < 3; i++)
     await wave("350 saves", (u) =>
