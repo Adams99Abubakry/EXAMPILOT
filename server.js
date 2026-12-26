@@ -6,6 +6,35 @@ const express = require("express"),
   sharp = require("sharp"),
   { demo, bank, subjects } = require("./seed");
 const attempts = new Map();
+function portalOf(x) {
+  return x.personal
+    ? "practice"
+    : x.role === "reviewer"
+      ? "admin"
+      : x.role === "invigilator"
+        ? "centre"
+        : x.role;
+}
+function browserSession(req) {
+  const header = req.headers["x-exam-portal"];
+  const portal = ["admin", "centre", "student", "practice"].includes(header)
+    ? header
+    : "";
+  const name = portal ? "ep_" + portal : "ep";
+  const cookies = (req.headers.cookie || "").split(";").map((x) => x.trim());
+  const read = (key) =>
+    cookies
+      .find((c) => c.startsWith(key + "="))
+      ?.slice(key.length + 1)
+      .match(/^(\d+)\.([a-f0-9]+)$/);
+  const direct = read(name);
+  return {
+    portal,
+    name,
+    cookie: direct || (!header || portal ? read("ep") : null),
+    legacy: !!portal && !direct,
+  };
+}
 function examPin() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let pin;
@@ -649,7 +678,7 @@ function makeApp(snapshot, hosted = false) {
       b = req.body || {},
       id = +b.id,
       send = (x) => res.json(x || {}),
-      cookie = req.headers.cookie?.match(/(?:^|; )ep=(\d+)\.([a-f0-9]+)/),
+      { portal, name: sessionName, cookie, legacy } = browserSession(req),
       u = cookie && get("user", cookie[1]);
     check(req.is("application/json"));
     // Use the platform-supplied client address on Vercel. Local servers trust only the socket.
@@ -717,6 +746,10 @@ function makeApp(snapshot, hosted = false) {
       return send({ code, approved });
     }
     function login(x) {
+      check(
+        !portal || portal === portalOf(x),
+        "Use the correct login for this account.",
+      );
       let t = token();
       x.session = hash(t);
       x.expires = now() + day;
@@ -731,7 +764,7 @@ function makeApp(snapshot, hosted = false) {
         };
       }
       save("user", x);
-      res.cookie("ep", x.id + "." + t, {
+      res.cookie(sessionName, x.id + "." + t, {
         httpOnly: true,
         secure: hosted || !test,
         sameSite: "lax",
@@ -740,7 +773,11 @@ function makeApp(snapshot, hosted = false) {
       return send(clean(x));
     }
     const auth =
-      u && u.session === hash(cookie[2]) && u.expires > now() && !u.blocked;
+      u &&
+      (!portal || portal === portalOf(u)) &&
+      u.session === hash(cookie[2]) &&
+      u.expires > now() &&
+      !u.blocked;
     if (
       [
         "login",
@@ -1036,14 +1073,7 @@ function makeApp(snapshot, hosted = false) {
       check(x && !x.blocked, "Invalid credentials or locked account");
       if (b.portal)
         check(
-          b.portal ===
-            (x.personal
-              ? "practice"
-              : x.role === "reviewer"
-                ? "admin"
-                : x.role === "invigilator"
-                  ? "centre"
-                  : x.role),
+          b.portal === portalOf(x),
           "Use the correct login for this account.",
         );
       if (x.personal) {
@@ -1107,7 +1137,7 @@ function makeApp(snapshot, hosted = false) {
         res.locals.studentSession = { id: u.id, expires: 0 };
       delete u.session;
       save("user", u);
-      res.clearCookie("ep");
+      res.clearCookie(legacy ? "ep" : sessionName);
       return send();
     }
     if (u.personal) {
@@ -1431,7 +1461,7 @@ function makeApp(snapshot, hosted = false) {
             amount: amount * 100,
             currency: "NGN",
             reference: ref,
-            callback_url: site,
+            callback_url: new URL("/" + portalOf(u), site).href,
           })
         ).authorization_url;
       return send(p);
@@ -1594,7 +1624,7 @@ function makeApp(snapshot, hosted = false) {
             amount: 1500000,
             currency: "NGN",
             reference: ref,
-            callback_url: site,
+            callback_url: new URL("/centre", site).href,
           })
         ).authorization_url;
         save("pay", p);
@@ -2053,6 +2083,7 @@ function makeApp(snapshot, hosted = false) {
   return { app, db, pending };
 }
 module.exports = makeApp;
+makeApp.browserSession = browserSession;
 if (require.main === module)
   makeApp().app.listen(process.env.PORT || 3000, () =>
     console.log("Exam Pilot ready"),

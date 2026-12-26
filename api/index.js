@@ -45,15 +45,14 @@ module.exports = async (req, res) => {
       fresh.db.close();
     }
     const snapshot = registry.value || structuredClone(blank);
-    const uid = Number(req.headers.cookie?.match(/(?:^|; )ep=(\d+)\./)?.[1]);
+    const { cookie } = makeApp.browserSession(req);
+    const uid = Number(cookie?.[1]);
+    const session = cookie?.[2];
     const acc = snapshot.rows.find((x) => x.id === uid && x.k === "user");
     let account = acc && JSON.parse(acc.v);
     // Student attempts live in their own versioned blobs. Load only centre
     // attempts for staff, using temporary row IDs to avoid overlap.
     const staff = account && ["centre", "invigilator"].includes(account.role);
-    const session = req.headers.cookie?.match(
-      /(?:^|; )ep=\d+\.([a-f0-9]+)/,
-    )?.[1];
     let overlays = [];
     if (
       staff &&

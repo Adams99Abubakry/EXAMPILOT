@@ -72,7 +72,9 @@ window.onunhandledrejection = (e) => {
 async function api(a, b = {}) {
   let r = await fetch("/api/" + a, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Exam-Portal": route },
+    credentials: "same-origin",
+    cache: "no-store",
     body: JSON.stringify(b),
   });
   if (r.headers.get("content-disposition")) {
@@ -668,7 +670,7 @@ async function init() {
     if (ref) {
       await home("Payments");
       let p = d.payments.find((p) => p.ref === ref);
-      history.replaceState(null, "", "/");
+      history.replaceState(null, "", location.pathname);
       if (p) await verify(p.id);
       return;
     }

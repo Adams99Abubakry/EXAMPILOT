@@ -54,14 +54,14 @@ global.fetch = async (url, opts) => {
 const server = require("http")
   .createServer(require("./api/index"))
   .listen(0, "127.0.0.1", () => run().finally(() => server.close()));
-function client() {
-  const jar = new Map();
+function client(portal = "", jar = new Map()) {
   return async (a, b = {}, bad = false, ip = "192.0.2.17") => {
     let r = await fetch(
       "http://127.0.0.1:" + server.address().port + "/api/" + a,
       {
         method: "POST",
         headers: {
+          "x-exam-portal": portal,
           cookie: [...jar.values()].join("; "),
           "x-vercel-forwarded-for": ip,
           "content-type": "application/json",
@@ -123,10 +123,11 @@ async function run() {
       " subjects",
   );
 
-  const admin = client(),
-    c = client(),
-    s = client(),
-    staff = client(),
+  const shared = new Map();
+  const admin = client("admin", shared),
+    c = client("centre", shared),
+    s = client("student", shared),
+    staff = client("centre"),
     guest = client();
   let g = await guest("guest");
   assert.equal(g.paper.length, 10);
@@ -136,7 +137,7 @@ async function run() {
     login: "admin@exampilot.app",
     pw: process.env.ADMIN_PASSWORD,
   });
-  const learner = client(),
+  const learner = client("practice", shared),
     person = {
       name: "Amaka Test",
       phone: "08012345678",
@@ -249,7 +250,7 @@ async function run() {
   await learner("login", { ...first, pw });
   assert.equal((await learner("dashboard")).results.length, 3);
   // Isolated fixtures exercise the year filter. These are never sent to the live service.
-  const reviewer = client();
+  const reviewer = client("admin");
   await admin("account", {
     name: "Reviewer",
     login: "reviewer@example.org",
@@ -418,6 +419,38 @@ async function run() {
     sent.htmlContent.includes(next) && sent.htmlContent.includes("utme001"),
   );
   await s("login", { login: "utme001", pw: pin });
+  for (const [call, role] of [
+    [admin, "admin"],
+    [c, "centre"],
+    [s, "student"],
+    [learner, "student"],
+    [staff, "invigilator"],
+    [reviewer, "reviewer"],
+  ]) {
+    const restored = (await call("info")).user;
+    assert.equal(restored?.role, role);
+    assert.equal(!!restored.personal, call === learner);
+    assert.equal((await call("dashboard")).user.id, restored.id);
+  }
+  const wrong = client(
+    "student",
+    new Map([
+      [
+        "ep_student",
+        shared.get("ep_centre").replace("ep_centre=", "ep_student="),
+      ],
+    ]),
+  );
+  assert.equal((await wrong("info")).user, null);
+  await wrong("dashboard", {}, true);
+  await learner("logout");
+  assert.equal((await learner("info")).user, null);
+  assert.equal((await s("dashboard")).user.role, "student");
+  assert.equal((await c("dashboard")).user.role, "centre");
+  assert.equal((await admin("dashboard")).user.role, "admin");
+  console.log(
+    "PASS: portal sessions survive refresh, dashboard requests and independent logout",
+  );
   await s("open", { mode: "centre" }, true);
   await s("open", { mode: "home" }, true);
   await s("buy", { kind: "PIN", qty: 1 }, true);
