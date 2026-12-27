@@ -424,9 +424,17 @@ async function run() {
     assert.match(value, /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9]{8}$/);
   assert.equal(sent.to[0].email, "ada@example.org");
   assert(
-    sent.htmlContent.includes(next) && sent.htmlContent.includes("utme001"),
+    sent.htmlContent.includes(next) && sent.htmlContent.includes("UTME001"),
   );
-  await s("login", { login: "utme001", pw: pin });
+  assert(sent.textContent.includes("JAMB: UTME001"));
+  assert.equal(
+    (await s("login", { login: "utme001", pw: pin })).login,
+    "UTME001",
+  );
+  assert.equal(
+    (await c("dashboard")).students.find((x) => x.id === id).login,
+    "UTME001",
+  );
   for (const [call, role] of [
     [admin, "admin"],
     [c, "centre"],
@@ -542,7 +550,7 @@ async function run() {
   assert((await c("dashboard")).results[0].done);
   await s("open", { mode: "centre" }, true);
 
-  await s("login", { login: "utme001", pw: next });
+  await s("login", { login: "UTME001", pw: next });
   await s("open", { mode: "centre" }, true);
   clock += week;
   await c("login", { login: details.email, pw: details.pw });

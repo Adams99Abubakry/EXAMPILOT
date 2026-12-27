@@ -168,8 +168,10 @@ function makeApp(snapshot, hosted = false) {
       save("edition", { name: "ep-utme-1" });
     });
   const active = (c) => c?.status === "Approved" && !c.blocked,
+    jambNumber = (login) => login.toUpperCase(),
     clean = ({ pw, pin, session, accessDigest, otp, photo, ...u }) => ({
       ...u,
+      ...(u.role === "student" && u.cid ? { login: jambNumber(u.login) } : {}),
       hasPin: !!pin,
       hasPhoto: !!photo,
     });
@@ -1689,7 +1691,11 @@ function makeApp(snapshot, hosted = false) {
           items: data.map(
             (x) =>
               x.q ||
-              x.login + " · " + x.name + " · " + x.subjects.slice(1).join(", "),
+              jambNumber(x.login) +
+                " · " +
+                x.name +
+                " · " +
+                x.subjects.slice(1).join(", "),
           ),
         });
       }
@@ -1718,9 +1724,12 @@ function makeApp(snapshot, hosted = false) {
         const people = all("user").filter(
           (x) => own(x) && x.role === "student",
         );
-        return res
-          .attachment("Registered-students.pdf")
-          .send(await require("./roster")(c, people));
+        return res.attachment("Registered-students.pdf").send(
+          await require("./roster")(
+            c,
+            people.map((x) => ({ ...x, login: jambNumber(x.login) })),
+          ),
+        );
       }
       function prepareInvite(session, target, existing) {
         const id = target.id;
@@ -1748,7 +1757,7 @@ function makeApp(snapshot, hosted = false) {
               "Dear " + target.name + ",",
               c.name + " has scheduled your exam: " + session.name + ".",
               "Attend your CBT centre. Only approved browsers on the centre network can open the exam.",
-              "JAMB: " + target.login,
+              "JAMB: " + jambNumber(target.login),
               "Code: " + pin,
               "Keep this PIN until your scheduled exam. It stays valid while you wait and allows one attempt during the exam window.",
               "Start: " + start,
@@ -1761,7 +1770,7 @@ function makeApp(snapshot, hosted = false) {
               target.subjects,
               start,
               end,
-              target.login,
+              jambNumber(target.login),
               session.name,
               c.name,
               target.name,
@@ -1897,7 +1906,7 @@ function makeApp(snapshot, hosted = false) {
               .map((r) => {
                 let x = get("user", r.uid);
                 return [
-                  x.login,
+                  jambNumber(x.login),
                   x.name,
                   get("batch", r.batchId).name,
                   r.score,
