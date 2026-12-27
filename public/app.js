@@ -69,8 +69,9 @@ window.onunhandledrejection = (e) => {
     $("#error").textContent = e.reason.message;
   } else toast(e.reason.message);
 };
-async function api(a, b = {}) {
+async function api(a, b = {}, signal) {
   let r = await fetch("/api/" + a, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Exam-Portal": route },
     credentials: "same-origin",
@@ -643,20 +644,33 @@ function start(r) {
   index = 0;
   ending = false;
   dirty = false;
-  offset = 0;
+  offset = r.server ? r.server - Date.now() : 0;
   if (guest) {
     R.start = Date.now();
     R.deadline = R.start + 600000;
   } else {
-    let old = JSON.parse(
-      localStorage.getItem("run-" + user.id + "-" + R.id) || "null",
-    );
-    if (old) {
-      Object.assign(R, old);
-      dirty = true;
-      ending = old.finish;
+    try {
+      const old = JSON.parse(
+        localStorage.getItem("run-" + user.id + "-" + R.id) || "null",
+      );
+      if (old?.answers && typeof old.answers === "object") {
+        R.answers = old.answers;
+        R.flags = old.flags ?? R.flags;
+        dirty = true;
+        ending = old.finish === true;
+      }
+      const last = Number(
+        sessionStorage.getItem("position-" + user.id + "-" + R.id),
+      );
+      if (Number.isInteger(last) && last >= 0 && last < R.paper.length)
+        index = last;
+    } catch {
+      toast("Local recovery unavailable. Using answers saved on the server.");
     }
   }
+  R.answers ??= {};
+  R.flags ??= {};
+  window.scrollTo(0, 0);
   render();
   tick();
   timer = setInterval(tick, 1000);
@@ -711,7 +725,7 @@ function render() {
     `
 <div class=layout><div><section class="card exam">
 <div class="strip between"><strong>Question ${ids.indexOf(index) + 1} <span class=muted>of ${ids.length}</span></strong>${row(btn(flags[index] ? "Marked" : "Mark", "flag()", flags[index] ? "marked" : "", "flag") + btn("Calculator", "calc()", "soft", "calculator"))}</div>
-<div class=pad>${q.passage ? card(esc(q.passage).replaceAll("\n", "<br>")) : ""}${q.photo ? '<img class=photo src="' + esc(q.photo) + '" onclick="zoom()">' : ""}
+<div class=pad>${q.passage ? card(esc(q.passage).replaceAll("\n", "<br>")) : ""}${q.photo ? '<img class=photo alt="Question diagram unavailable. Check your connection and revisit this question." src="' + esc(q.photo) + '" onclick="zoom()">' : ""}
 ${q.hint ? "<p class=prompt>" + esc(q.hint) + "</p>" : ""}<div class=question>${esc(q.q).replace("reluctant", "<u>reluctant</u>")}</div>
 ${q.a.map((x, i) => btn("<b>" + "ABCD"[i] + "</b>" + esc(x), "answer(" + i + ")", "option " + (answers[index] === i ? "selected" : ""))).join("")}</div>
 <div class="bottom between"><button ${index ? "" : "disabled"} onclick="go(index-1)">${icon("arrow-left")}Previous</button><small id=connection></small>${index === paper.length - 1 ? primary("Finish", "confirmEnd()") : primary("Next " + icon("arrow-right"), "go(index+1)")}</div></section>
@@ -764,6 +778,10 @@ function statusText() {
 function go(i) {
   if (i >= 0 && i < R.paper.length) {
     index = i;
+    if (!guest)
+      try {
+        sessionStorage.setItem("position-" + user.id + "-" + R.id, String(i));
+      } catch {}
     render();
     window.scrollTo(0, 0);
   }
@@ -778,10 +796,16 @@ function flag() {
   change();
 }
 function stash() {
-  localStorage.setItem(
-    "run-" + user.id + "-" + R.id,
-    JSON.stringify({ answers: R.answers, flags: R.flags, finish: ending }),
-  );
+  try {
+    localStorage.setItem(
+      "run-" + user.id + "-" + R.id,
+      JSON.stringify({ answers: R.answers, flags: R.flags, finish: ending }),
+    );
+  } catch {
+    toast(
+      "Browser storage unavailable. Keep this page online until answers are saved.",
+    );
+  }
 }
 function change() {
   if (!guest) {
@@ -819,6 +843,11 @@ async function submitNow() {
   dirty = true;
   sync();
 }
+function clearBackup(r) {
+  try {
+    localStorage.removeItem("run-" + user.id + "-" + r.id);
+  } catch {}
+}
 async function sync() {
   if (syncing || !R || guest) return;
   syncing = true;
@@ -833,12 +862,12 @@ async function sync() {
     });
     if (r !== R) return;
     if (x.done) {
-      localStorage.removeItem("run-" + user.id + "-" + r.id);
+      clearBackup(r);
       return result(x);
     }
     offset = x.server - Date.now();
     r.deadline = x.deadline;
-    if (!dirty) localStorage.removeItem("run-" + user.id + "-" + r.id);
+    if (!dirty) clearBackup(r);
   } catch (e) {
     dirty = true;
     if (
@@ -997,7 +1026,11 @@ function result(r) {
             esc(q.q) +
             "</h3>" +
             (q.passage ? "<p>" + esc(q.passage) + "</p>" : "") +
-            (q.photo ? '<img class=photo src="' + esc(q.photo) + '">' : "") +
+            (q.photo
+              ? '<img class=photo alt="Question diagram unavailable. Check your connection and revisit this question." src="' +
+                esc(q.photo) +
+                '">'
+              : "") +
             "<p>Your answer · " +
             esc(q.a[r.answers[i]] ?? "Skipped") +
             '</p><b style="color:#087b5b">Correct · ' +
@@ -1134,7 +1167,9 @@ async function home(next = "", silent = false) {
             (r || user.left
               ? primary(
                   r ? "Resume exam" : "Start exam",
-                  'openExam({mode:"home"})',
+                  r
+                    ? "openExam({resumeId:" + r.id + "})"
+                    : 'openExam({mode:"home"})',
                 )
               : "See My results to review this exam."),
         );
@@ -1157,7 +1192,9 @@ async function home(next = "", silent = false) {
             ? "This exam has closed."
             : primary(
                 attempt ? "Resume exam" : "Start exam",
-                'openExam({mode:"centre"})',
+                attempt
+                  ? "openExam({resumeId:" + attempt.id + "})"
+                  : 'openExam({mode:"centre"})',
               );
       body = card(
         "<h2>" +
@@ -1571,7 +1608,7 @@ function studyHome() {
             "<h2>Continue " +
               esc(active.subjects.join(" · ")) +
               "</h2>" +
-              primary("Resume", "openExam({})"),
+              primary("Resume", "openExam({resumeId:" + active.id + "})"),
           ),
         )
       : "<div class=studyGrid>" +
@@ -2469,21 +2506,66 @@ function receipt(id) {
       btn("Print receipt", "print()"),
   );
 }
+let opening = false;
 async function openExam(b) {
-  let r = await api("open", b);
-  await Promise.all(
-    r.paper
-      .filter((q) => q.photo)
-      .map((q) => {
-        let i = new Image();
-        i.src = q.photo;
-        return i.decode();
-      }),
-  );
-  let t = await api("begin", { id: r.id });
-  if (t.done) return result(t);
-  start({ ...r, ...t });
-  offset = t.server - Date.now();
+  if (opening || R) return;
+  opening = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  const close = () => controller.abort();
+  dlg.close();
+  dlg.innerHTML =
+    '<h2 role="status">' +
+    (b.resumeId ? "Resuming exam…" : "Opening questions…") +
+    "</h2><p>Checking your saved paper and exam time.</p>" +
+    btn("Cancel", "dlg.close()");
+  dlg.showModal();
+  const panel = dlg.firstElementChild;
+  const current = () => dlg.open && dlg.firstElementChild === panel;
+  dlg.oncancel = close;
+  dlg.querySelector("button").onclick = () => {
+    close();
+    dlg.close();
+  };
+  try {
+    const r = await api("open", b, controller.signal);
+    if (!current()) return;
+    if (!r.paper?.length)
+      throw Error("The question paper could not be loaded.");
+    const t =
+      r.start && r.server && r.deadline > r.server
+        ? r
+        : await api("begin", { id: r.id }, controller.signal);
+    if (!current()) return;
+    if (t.done) {
+      dlg.close();
+      return result(t);
+    }
+    start({ ...r, ...t });
+  } catch (e) {
+    if (!current()) return;
+    const message =
+      e instanceof TypeError ||
+      e instanceof SyntaxError ||
+      controller.signal.aborted
+        ? "Connection interrupted. Check your internet and try again."
+        : e.message;
+    modal(
+      "Could not open exam",
+      "<p>" +
+        esc(message) +
+        "</p><p>If your exam has started, the timer continues.</p>" +
+        row(
+          '<button class="primary" id="retryOpen">Try again</button>' +
+            btn("Refresh dashboard", "home()"),
+        ),
+    );
+    $("#retryOpen").onclick = () => openExam(b);
+  } finally {
+    clearTimeout(timeout);
+    dlg.oncancel = null;
+    opening = false;
+  }
 }
 async function systemCheck() {
   let t = Date.now();

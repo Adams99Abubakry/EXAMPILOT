@@ -537,7 +537,12 @@ async function run() {
   assert.equal(screen.results[0].uid, id);
   assert(!screen.results[0].paper);
   await staff("control", { id, op: "Time", minutes: 5, reason: "Power loss" });
-  let resumed = await s("open");
+  await s("open", { resumeId: r.id + 1 }, true);
+  let resumed = await s("open", { resumeId: r.id });
+  assert.equal(resumed.server, clock);
+  assert.equal(resumed.id, r.id);
+  assert.equal(resumed.start, start.start);
+  assert.deepEqual(resumed.paper, r.paper);
   assert.equal(resumed.answers[0], 2);
   assert.equal(resumed.deadline, start.deadline + 300000);
   const end = await s("sync", {

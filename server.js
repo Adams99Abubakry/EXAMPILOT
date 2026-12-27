@@ -1976,6 +1976,11 @@ function makeApp(snapshot, hosted = false) {
           db.prepare("delete from data where id in (?,?)").run(r.id, r.paperId);
           r = null;
         }
+        if (b.resumeId !== undefined)
+          check(
+            r && r.id === b.resumeId,
+            "This attempt is no longer active. Refresh your dashboard to check your results.",
+          );
         if (r && u.personal && b.mode)
           check(false, "Resume your unfinished session first.");
         if (!r) {
@@ -1984,7 +1989,7 @@ function makeApp(snapshot, hosted = false) {
         }
         if (r.cid)
           check(active(c) && r.batchId === u.examId, "Centre access suspended");
-        return send({ ...r, paper: visible(full(r).paper) });
+        return send({ ...r, server: now(), paper: visible(full(r).paper) });
       }
       let r = get("run", id);
       check(
@@ -2045,7 +2050,7 @@ function makeApp(snapshot, hosted = false) {
           "Invalid answer",
         );
         r.answers = b.answers;
-        r.flags = b.flags;
+        r.flags = b.flags ?? r.flags ?? {};
         r.seen = now();
         save("run", r);
       }
