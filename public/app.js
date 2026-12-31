@@ -2129,15 +2129,17 @@ function upload(bulk) {
           .map((l, i) =>
             q && i === 0
               ? select(i, l, info.subjects)
-              : !q && i >= 6
-                ? select(i, l, info.subjects.slice(1), info.subjects[i - 5])
-                : field(
-                    i,
-                    l,
-                    "text",
-                    "",
-                    (q ? [3, 10] : [3, 5]).includes(i) ? "" : "required",
-                  ),
+              : !q && l === "Gender"
+                ? `<label>Gender<select name="${i}" required><option value="" disabled selected>Select gender</option><option>Male</option><option>Female</option></select></label>`
+                : !q && i >= 6
+                  ? select(i, l, info.subjects.slice(1), info.subjects[i - 5])
+                  : field(
+                      i,
+                      l,
+                      "text",
+                      "",
+                      (q ? [3, 10] : [3, 5]).includes(i) ? "" : "required",
+                    ),
           )
           .join("") +
         (q ? "" : field("10", "Student email", "email")) +
