@@ -634,19 +634,29 @@ function english(pool, shuffle, batch, uid) {
     result.push(...list.slice(0, n));
   }
   take(by("Sentence interpretation"), 5);
-  take(by("Antonyms"), 5);
+  // A seat within a scheduled batch selects a distinct combination of
+  // vocabulary items. Separate this from shuffling the order and answer choices.
+  const antonyms = by("Antonyms").sort((a, b) => a.id - b.id);
   const synonyms = by("Synonyms").sort((a, b) => a.id - b.id);
-  if (batch && synonyms.length >= 20) {
+  if (batch && synonyms.length >= 20 && antonyms.length >= 20) {
     const seat = batch.studentIds.indexOf(uid);
-    let number = (seat + batch.id * 37) % 1024;
-    const ordered = synonyms.map(
-      (_, i) => synonyms[(i + batch.id) % synonyms.length],
+    const width = Math.min(
+      6,
+      Math.floor(Math.min(antonyms.length, synonyms.length) / 5),
     );
-    for (let k = 0; k < 5; k++) {
-      result.push(ordered[4 * k + (number % 4)]);
-      number = Math.floor(number / 4);
+    const space = width ** 10;
+    // 7919 is coprime to each supported width (4, 5, 6).
+    let choice = (((batch.id * 1000 + seat) % space) * 7919) % space;
+    for (const list of [antonyms, synonyms]) {
+      for (let i = 0; i < 5; i++) {
+        result.push(list[i * width + (choice % width)]);
+        choice = Math.floor(choice / width);
+      }
     }
-  } else take(shuffle(synonyms), 5);
+  } else {
+    take(shuffle(antonyms), 5);
+    take(shuffle(synonyms), 5);
+  }
   const grammar = pool.filter((q) =>
     [
       "Grammar",
@@ -675,6 +685,16 @@ function english(pool, shuffle, batch, uid) {
     "Emphatic stress",
   ])
     take(by(topic), 2);
+  // Keep shared passages together, but vary the placement of each block and standalone item.
+  if (batch) {
+    const blocks = new Map();
+    for (const q of result) {
+      const key = q.passage || q.id;
+      if (!blocks.has(key)) blocks.set(key, []);
+      blocks.get(key).push(q);
+    }
+    return shuffle([...blocks.values()]).flat();
+  }
   return result;
 }
 function elective(pool, n, shuffle) {

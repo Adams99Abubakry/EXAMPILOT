@@ -887,13 +887,3 @@ dialog input[name="code"] {
     margin-top: 12px;
   }
 }
-
-.netGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin:16px 0}
-.netGrid>div{padding:16px;background:#f4f8f6;border:1px solid #dae5de;border-radius:10px;overflow-wrap:anywhere}
-.netGrid strong{display:block;margin-top:6px;font-size:1.05rem}
-.netYes{color:#07604c}.netNo{color:#96461e}
-#roomList .pcCode{display:flex;align-items:center;gap:7px;white-space:nowrap;font-variant-numeric:tabular-nums;margin:0}
-#roomList input{width:17px;height:17px;accent-color:#094e41}
-#roomList td{vertical-align:middle;font-size:13px}
-#roomList button{padding:9px 13px}
-#pcIdentity{font-weight:700;color:#134f45;margin-bottom:5px}

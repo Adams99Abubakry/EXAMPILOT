@@ -1,8 +1,11 @@
 const makeApp = require("../server");
-const { get, put, head, list, BlobNotFoundError } = require("@vercel/blob");
+const { get, put, head, BlobNotFoundError } = require("@vercel/blob");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { createHash } = require("node:crypto");
 const root = "exams-v3/";
+// Keep only the current registry per warm instance. Always validate its version,
+// and never hand shared mutable rows to an individual request.
+let registryCache, questionCache;
 async function read(key) {
   let meta;
   try {
@@ -11,13 +14,29 @@ async function read(key) {
     if (e instanceof BlobNotFoundError) return {};
     throw e;
   }
-  let blob = await get(root + key, { access: "private", useCache: false });
-  if (!blob) throw Error("Missing record");
+  const load = async () => {
+    const blob = await get(root + key, { access: "private", useCache: false });
+    if (!blob) throw Error("Missing record");
+    return JSON.parse(
+      gunzipSync(Buffer.from(await new Response(blob.stream).arrayBuffer())),
+    );
+  };
+  if (key !== "registry" || !meta.etag)
+    return { etag: meta.etag, value: await load() };
+  if (registryCache?.etag !== meta.etag) {
+    const entry = { etag: meta.etag, loaded: load() };
+    registryCache = entry;
+    entry.loaded.catch(() => {
+      if (registryCache === entry) registryCache = null;
+    });
+  }
+  const data = await registryCache.loaded;
   return {
     etag: meta.etag,
-    value: JSON.parse(
-      gunzipSync(Buffer.from(await new Response(blob.stream).arrayBuffer())),
-    ),
+    value: {
+      rows: data.rows.map((row) => ({ ...row })),
+      pending: structuredClone(data.pending),
+    },
   };
 }
 function write(key, data, etag) {
@@ -28,7 +47,7 @@ function write(key, data, etag) {
     ...(etag ? { allowOverwrite: true, ifMatch: etag } : {}),
   });
 }
-const recentDevices = new Map();
+
 let blank;
 module.exports = async (req, res) => {
   if (req.url.startsWith("/health")) return res.end("ok");
@@ -91,8 +110,12 @@ module.exports = async (req, res) => {
           overlays.push({ id, key, row, run, data });
         }
       };
-      for (let n = 0; n < students.length; n += 20)
-        await Promise.all(students.slice(n, n + 20).map(loadStudent));
+      let pos = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(20, students.length) }, async () => {
+          while (pos < students.length) await loadStudent(students[pos++]);
+        }),
+      );
     }
     if (account?.role === "student" && account.cid && session) {
       const state = (await read("session-" + uid)).value;
@@ -125,63 +148,58 @@ module.exports = async (req, res) => {
         snapshot.rows.push(...rows);
       }
     }
+    // A split request only persists the current student's attempt. Keep other
+    // rosters and unused question banks out of this request's SQLite database.
+    const currentBank = snapshot.rows.some(
+      (row) => row.k === "edition" && JSON.parse(row.v).name === "ep-utme-1",
+    );
+    const deferred = [];
+    if (currentBank && (action === "info" || action === "login")) {
+      // No questions are needed to sign in. Retain the top row so new log IDs
+      // remain above the registry's current high-water mark.
+      const top = snapshot.rows.reduce((m, row) => Math.max(m, row.id), 0);
+      snapshot.rows = snapshot.rows.filter((row) => {
+        if (row.id === top || row.k !== "q") return true;
+        deferred.push(row);
+        return false;
+      });
+    }
+    if (split && account.cid && currentBank) {
+      if (action === "open") {
+        if (!registry.etag || questionCache?.etag !== registry.etag) {
+          questionCache = {
+            etag: registry.etag,
+            items: snapshot.rows
+              .filter((r) => r.k === "q")
+              .map((r) => ({ ...JSON.parse(r.v), id: r.id }))
+              .filter((q) => q.status === "Published"),
+          };
+        }
+        snapshot.examQuestions = questionCache.items;
+      }
+      snapshot.rows = snapshot.rows.filter((row) => {
+        switch (row.k) {
+          case "edition":
+            return true;
+          case "user":
+            return row.id === uid || row.id === account.cid;
+          case "batch":
+            return JSON.parse(row.v).cid === account.cid;
+          case "invite":
+          case "ticket":
+          case "pay":
+            return JSON.parse(row.v).uid === uid;
+          case "settings":
+          case "run":
+          case "paper":
+            return true;
+          default:
+            return false;
+        }
+      });
+    }
     store = makeApp(snapshot, true);
     const { app, db, pending } = store;
-    // Store each browser separately so arrivals cannot overwrite other browsers.
-    app.locals.stationQueue = {
-      async add(cid, item) {
-        const path = root + "presence/" + cid + "/" + item.code;
-        await put(path, gzipSync(JSON.stringify(item)), {
-          access: "private",
-          contentType: "application/octet-stream",
-          addRandomSuffix: false,
-          allowOverwrite: true,
-        });
-      },
-      async rows(cid) {
-        const prefix = root + "presence/" + cid + "/";
-        const queue = [];
-        let cursor;
-        do {
-          const result = await list({ prefix, cursor, limit: 1000 });
-          for (const b of result.blobs)
-            if (+new Date(b.uploadedAt) > Date.now() - 86400000) queue.push(b);
-          cursor = result.hasMore ? result.cursor : null;
-        } while (cursor);
-        const rows = [];
-        for (const [k, v] of recentDevices)
-          if (v.time < Date.now() - 86400000) recentDevices.delete(k);
-        await Promise.all(
-          Array.from({ length: Math.min(12, queue.length) }, async () => {
-            while (queue.length) {
-              const b = queue.pop(),
-                time = +new Date(b.uploadedAt);
-              let entry = recentDevices.get(b.pathname);
-              if (!entry || entry.time !== time) {
-                const data = await get(b.pathname, {
-                  access: "private",
-                  useCache: false,
-                });
-                if (!data) continue;
-                entry = {
-                  time,
-                  item: JSON.parse(
-                    gunzipSync(
-                      Buffer.from(
-                        await new Response(data.stream).arrayBuffer(),
-                      ),
-                    ),
-                  ),
-                };
-                recentDevices.set(b.pathname, entry);
-              }
-              rows.push(entry.item);
-            }
-          }),
-        );
-        return rows;
-      },
-    };
     if (split)
       db.exec("insert or ignore into data values(100000000,'boundary','{}')");
     for (let [k, v] of pending) if (v.until < Date.now()) pending.delete(k);
@@ -259,7 +277,10 @@ module.exports = async (req, res) => {
                 await write(
                   "registry",
                   {
-                    rows: db.prepare("select * from data where id>0").all(),
+                    rows: db
+                      .prepare("select * from data where id>0")
+                      .all()
+                      .concat(deferred),
                     pending: [...pending],
                   },
                   registry.etag,

@@ -47,7 +47,7 @@ h1{font-size:28px!important}}</style></head>
 <p style="font:bold 11px Arial,sans-serif;letter-spacing:1.8px;color:#896326;margin:27px 0 9px">YOUR SUBJECTS</p>
 <div style="font:17px/26px Georgia,serif;color:#173e32">${subjects.map(escapeText).join(" &nbsp;·&nbsp; ")}</div>
 <p style="margin:24px 0 8px"><a href="${site}/student" style="display:inline-block;padding:14px 24px;background:#0c493c;border-radius:8px;color:white;font:bold 15px Arial,sans-serif;text-decoration:none">Go to exam sign-in</a></p>
-<p style="font:14px/21px Arial,sans-serif;color:#53655e"><strong>Attend your CBT centre.</strong> Start and resume this exam only on an approved computer connected to the centre network. Save this PIN until your exam. It stays valid while you wait, even if your exam is weeks away. Sign in with your JAMB number and PIN, then select Start exam at the scheduled time. You can resume the same attempt until your timer ends or the exam closes.</p>
+<p style="font:14px/21px Arial,sans-serif;color:#53655e"><strong>Sign in with your JAMB registration number and PIN.</strong> Start at the scheduled time on any internet-connected device. Save this PIN until your exam. It stays valid while you wait, even if your exam is weeks away. Sign in with your JAMB number and PIN, then select Start exam at the scheduled time. You can resume the same attempt until your timer ends or the exam closes.</p>
 <div style="border-top:1px solid #e3dfd1;margin:24px 0 18px"></div>
 <p style="font:13px/21px Arial,sans-serif;color:#596a61;margin:0"><strong>Keep your PIN private.</strong> It is assigned to your student account only. For corrections, contact your CBT centre.</p>
 </td></tr></table>
@@ -73,7 +73,7 @@ module.exports.approval = function (centre) {
 <p>Dear ${contact},</p>
 <p>Welcome to ExamPilot. Our administrator has approved <strong>${name}</strong>. You can now sign in with your registered email and password to organise your first UTME mock exam.</p>
 <div style="background:#eaf2eb;border-radius:12px;padding:18px 20px">
-<strong style="color:#073e31">Your first exam</strong><p>Open Exam room at the centre. Register the network and approve the exam browsers before students arrive.</p>
+<strong style="color:#073e31">Your first exam</strong><p>Your students can take their exam using the JAMB number and PIN at the scheduled time.</p>
 <p>1. Open <strong>Students</strong> and register each student once, individually or by Excel. Confirm their JAMB number, email and four subjects.</p>
 <p>2. Open <strong>Schedules</strong>, select your students and choose the exam times in West Africa Time.</p>
 3. Select <strong>Save and email students</strong>. Each selected student automatically receives their schedule and private exam PIN.</div>

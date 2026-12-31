@@ -82,12 +82,12 @@ async function test() {
   let order = await other("buy", { kind: "Centre" });
   await other("verify", { id: order.id });
   assert.equal((await other("dashboard")).students.length, 0);
-  let qty = 350,
+  let qty = 520,
     p = await c("buy", { kind: "PIN", qty });
   await c("verify", { id: p.id });
   await c("verify", { id: p.id });
-  assert.equal((await c("dashboard")).pins.length, 350);
-  async function preview(start, count) {
+  assert.equal((await c("dashboard")).pins.length, 520);
+  async function preview(start, count, owner = c) {
     let w = new Excel.Workbook(),
       s = w.addWorksheet("Students");
     s.addRow(info.columns);
@@ -103,7 +103,7 @@ async function test() {
         "",
         "user" + (start + i) + "@example.org",
       ]);
-    return c("preview", {
+    return owner("preview", {
       file: "," + (await w.xlsx.writeBuffer()).toString("base64"),
       batch: "A",
       consent: true,
@@ -123,11 +123,34 @@ async function test() {
   assert.match(dup.errors[0], /Row 2/);
   await c("confirm", { key: dup.key }, true);
   let xs = (await c("dashboard")).students;
-  assert.equal(xs.length, 350);
+  assert.equal(xs.length, 520);
 
+  const extra = await preview(9000, 20, other);
+  assert.deepEqual(extra.errors, []);
+  await other("confirm", { key: extra.key });
+  const ys = (await other("dashboard")).students;
+  assert.equal(ys.length, 20);
+  assert.equal((await c("dashboard")).students.length, qty);
+  const startTime = Date.now() + 2000;
+  await other(
+    "batch",
+    {
+      name: "Forbidden",
+      start: startTime,
+      end: startTime + 3600000,
+      studentIds: [xs[0].id],
+    },
+    true,
+  );
+  const secondBatch = await other("batch", {
+    name: "B",
+    start: startTime,
+    end: startTime + 3600000,
+    studentIds: ys.map((x) => x.id),
+  });
   const batch = await c("batch", {
     name: "A",
-    start: Date.now() + 1200,
+    start: startTime,
     end: Date.now() + 86400000,
     studentIds: xs.map((x) => x.id),
   });
@@ -138,6 +161,14 @@ async function test() {
   let users = [];
   for (const x of xs)
     users.push({ call: client(), login: x.login, pw: await issue(x.id) });
+  for (const x of ys) {
+    await other("emailPin", { id: x.id, batchId: secondBatch.id });
+    users.push({
+      call: client(),
+      login: x.login,
+      pw: fs.readFileSync(mailfile, "utf8").match(/Code: ([A-Z0-9]{8})/)[1],
+    });
+  }
   const first = users[0],
     newPin = { pin: await issue(xs[0].id) };
   await new Promise((resolve) =>
@@ -160,18 +191,13 @@ async function test() {
       label,
       Date.now() - t,
       "ms total, p95",
-      times.sort((a, b) => a - b)[332],
+      times.sort((a, b) => a - b)[Math.floor(users.length * 0.95)],
       "ms",
     );
   }
-  await c("registerNetwork", { confirm: (await c("dashboard")).room.network });
-  await wave("350 computers", (u) => u.call("stationCode"));
-  const { rows } = await c("computers");
-  assert.equal(rows.length, 350);
-  await c("approveGroup", { codes: rows.map((x) => x.code) });
-  await wave("350 logins", (u) => u.call("login", u));
+  await wave("540 logins", (u) => u.call("login", u));
   const sets = new Set();
-  await wave("350 papers", async (u) => {
+  await wave("540 papers", async (u) => {
     let r = await u.call("open", { mode: "centre" });
     assert.equal(r.paper.length, 180);
     assert(!("key" in r.paper[0]));
@@ -183,21 +209,22 @@ async function test() {
     );
     u.id = r.id;
   });
-  assert.equal(sets.size, 350);
-  console.log("350 distinct sets ignoring order");
-  await wave("350 starts", (u) => u.call("begin", { id: u.id }));
+  assert.equal(sets.size, users.length);
+  console.log("540 distinct sets ignoring order");
+  await wave("540 starts", (u) => u.call("begin", { id: u.id }));
   for (let i = 0; i < 3; i++)
-    await wave("350 saves", (u) =>
+    await wave("540 saves", (u) =>
       u.call("sync", { id: u.id, answers: { 0: 1, 1: i }, flags: {} }),
     );
   let r = await first.call("open");
   assert.equal(r.answers[1], 2);
-  await wave("350 submissions", async (u) => {
+  await wave("540 submissions", async (u) => {
     let r = await u.call("sync", { id: u.id, answers: { 0: 1 }, finish: true });
     assert.equal(r.max, 400);
     assert(r.done);
   });
-  assert.equal((await c("dashboard")).results.length, 350);
+  assert.equal((await c("dashboard")).results.length, 520);
+  assert.equal((await other("dashboard")).results.length, 20);
   await first.call("open", { mode: "centre" }, true);
   await first.call("login", first);
   console.log("PASS");

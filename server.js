@@ -326,7 +326,9 @@ function makeApp(snapshot, hosted = false) {
         "Contact a registered centre to book a mock.",
       );
     } else check(false, "Sign in with your scheduled code");
-    let questions = all("q").filter((q) => q.status === "Published"),
+    let questions =
+        snapshot?.examQuestions ??
+        all("q").filter((q) => q.status === "Published"),
       p = [];
     for (let [i, s] of (practice ? [b.subject] : u.subjects).entries()) {
       let n = practice ? +b.count : i ? conf.other : conf.english,
@@ -662,19 +664,6 @@ function makeApp(snapshot, hosted = false) {
   app.use(express.json({ limit: "24mb" }));
   app.use("/icons", express.static("node_modules/lucide-static/icons"));
   app.get("/health", (_, res) => res.json({ ok: !!cfg() }));
-  const roomLists = new Map();
-  app.locals.stationQueue = {
-    async add(key, item) {
-      for (const [k, v] of roomLists)
-        if (v.seen < now() - day) roomLists.delete(k);
-      roomLists.set(key + "/" + item.code, item);
-    },
-    async rows(key) {
-      return [...roomLists]
-        .filter(([k]) => k.startsWith(key + "/"))
-        .map(([, v]) => v);
-    },
-  };
   app.post("/api/:action", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const a = req.params.action,
@@ -684,59 +673,6 @@ function makeApp(snapshot, hosted = false) {
       { portal, name: sessionName, cookie, legacy } = browserSession(req),
       u = cookie && get("user", cookie[1]);
     check(req.is("application/json"));
-    // Use the platform-supplied client address on Vercel. Local servers trust only the socket.
-    const rawIP = hosted
-      ? String(req.headers["x-vercel-forwarded-for"] || "")
-          .split(",")[0]
-          .trim()
-      : req.socket.remoteAddress;
-    function networkOf(ip) {
-      if (!ip) return "";
-      if (ip.startsWith("::ffff:") && require("node:net").isIPv4(ip.slice(7)))
-        return ip.slice(7);
-      if (require("node:net").isIPv4(ip)) return ip;
-      if (!require("node:net").isIPv6(ip)) return "";
-      const [l, r] = new URL("http://[" + ip + "]/").hostname
-        .slice(1, -1)
-        .split("::");
-      const left = l ? l.split(":") : [],
-        right = r ? r.split(":") : [];
-      return (
-        [...left, ...Array(8 - left.length - right.length).fill("0"), ...right]
-          .slice(0, 4)
-          .join(":") + "::/64"
-      );
-    }
-    const network = networkOf(rawIP);
-    function stationCode(issue = false) {
-      let key = req.headers.cookie?.match(
-        /(?:^|; *)epstation=([a-f0-9]{48})(?:;|$)/,
-      )?.[1];
-      if (!key && issue) {
-        key = token();
-        res.cookie("epstation", key, {
-          httpOnly: true,
-          secure: hosted || !test,
-          sameSite: "strict",
-          maxAge: 180 * day,
-          path: "/",
-        });
-      }
-      return key
-        ? hash("exam-station:" + key)
-            .slice(0, 12)
-            .toUpperCase()
-        : "";
-    }
-    async function report(room, code) {
-      if (room && network)
-        await app.locals.stationQueue.add(room.cid, {
-          code,
-          ip: rawIP,
-          network,
-          seen: now(),
-        });
-    }
     function login(x) {
       check(
         !portal || portal === portalOf(x),
@@ -770,19 +706,6 @@ function makeApp(snapshot, hosted = false) {
       u.session === hash(cookie[2]) &&
       u.expires > now() &&
       !u.blocked;
-    if (a === "stationCode") {
-      const code = stationCode(true);
-      const rooms = all("venue");
-      const matches = rooms.filter((r) => r.network === network);
-      const room =
-        auth && u.role === "student" && u.cid
-          ? rooms.find((r) => r.cid === u.cid)
-          : matches.length === 1
-            ? matches[0]
-            : null;
-      if (room && active(get("user", room.cid))) await report(room, code);
-      return send({ code, networkDetected: !!network });
-    }
     if (
       [
         "login",
@@ -1183,6 +1106,7 @@ function makeApp(snapshot, hosted = false) {
           all("invite").some(
             (i) =>
               i.uid === u.id &&
+              i.cid === u.cid &&
               i.batchId === u.examId &&
               i.digest === u.accessDigest,
           ),
@@ -1197,110 +1121,19 @@ function makeApp(snapshot, hosted = false) {
       c = get("user", cid),
       own = (x) => x.cid === cid,
       target = get("user", id);
-    const venue = cid && all("venue").find(own);
-    const allowedNetwork = !!network && venue?.network === network;
-    const stations = cid ? all("station").filter(own) : [];
-    const approvedStation = stations.find(
-      (x) => x.code === stationCode() && x.until > now(),
-    );
-    if (
-      staff &&
-      active(c) &&
-      ["computers", "approveGroup", "rejectGroup"].includes(a)
-    ) {
-      const latest = new Map(stations.map((x) => [x.code, { code: x.code }]));
-      for (const item of await app.locals.stationQueue.rows(cid)) {
-        if (item.seen > now() - day) latest.set(item.code, item);
-      }
-      const rows = [...latest.values()].map((x) => {
-        const prior = stations.find((st) => st.code === x.code);
-        return {
-          ...x,
-          matching: !!x.network && x.network === venue?.network,
-          recent: x.seen > now() - 150000,
-          status:
-            prior?.until > now()
-              ? "Approved"
-              : prior?.rejected
-                ? "Rejected"
-                : "Pending",
-        };
-      });
-      if (a === "computers")
-        return send({
-          rows,
-          network,
-          ip: rawIP,
-          registered: venue?.network,
-          allowedNetwork,
-        });
-      check(allowedNetwork, "Connect to the registered centre network.");
-      const approve = a === "approveGroup";
+    if (student && u.cid && ["open", "begin", "sync"].includes(a)) {
+      const scheduled = get("batch", u.examId);
       check(
-        Array.isArray(b.codes) &&
-          b.codes.length &&
-          b.codes.length <= 350 &&
-          new Set(b.codes).size === b.codes.length &&
-          b.codes.every((code) =>
-            rows.some(
-              (r) =>
-                r.code === code &&
-                (approve
-                  ? r.matching && r.recent && r.status !== "Approved"
-                  : r.status !== "Rejected"),
-            ),
-          ),
-        "Refresh the list. Only recently connected computers on the registered network can be approved.",
-      );
-      atomic(() => {
-        for (const code of b.codes) {
-          const prior = stations.find((x) => x.code === code);
-          save("station", {
-            id: prior?.id,
-            cid,
-            code,
-            label: prior?.label || "PC " + code.slice(-6),
-            by: u.login,
-            approved: approve ? now() : 0,
-            rejected: !approve,
-            until: approve ? now() + 180 * day : 0,
-          });
-        }
-        save("log", {
-          actor: u.login,
-          action:
-            (approve ? "Approved " : "Rejected ") +
-            b.codes.length +
-            " computers",
-          target: cid,
-          time: now(),
-        });
-      });
-      return send();
-    }
-    function roomCheck() {
-      check(
-        active(c) && allowedNetwork,
-        "Exam room: connect to the registered centre network and ask the manager to check it.",
+        active(c) &&
+          scheduled?.cid === u.cid &&
+          scheduled.studentIds.includes(u.id),
+        "No active registration for this centre exam.",
       );
       check(
-        approvedStation,
-        "Exam room: this browser needs approval by the centre.",
+        scheduled.start <= now(),
+        "Your scheduled exam has not started yet.",
       );
     }
-    if (staff && active(c) && a === "registerNetwork") {
-      check(network, "Unable to detect the public network address.");
-      if (a === "registerNetwork") {
-        check(
-          centre && b.confirm === network,
-          "Only a centre manager can confirm the detected network. Reload and check the address.",
-        );
-        save("venue", { id: venue?.id, cid, network, updated: now() });
-      }
-      save("log", { actor: u.login, action: a, target: cid, time: now() });
-      return send();
-    }
-    if (student && u.cid && ["open", "sync", "begin"].includes(a)) roomCheck();
     if (!student && a !== "dashboard")
       save("log", {
         actor: u.login,
@@ -1343,24 +1176,6 @@ function makeApp(snapshot, hosted = false) {
           ...q,
           hasPhoto: !!photo,
         }));
-      if (staff && active(c))
-        d.room = {
-          network,
-          registered: venue?.network,
-          ip: rawIP,
-          allowedNetwork: !!allowedNetwork,
-          stations,
-          code: stationCode(true),
-        };
-      if (student && u.cid) {
-        const code = stationCode(true);
-        if (active(c)) await report(venue, code);
-        d.room = {
-          network: !!allowedNetwork,
-          approved: !!approvedStation,
-          code,
-        };
-      }
       if (staff) d.centreActive = active(c);
 
       if (staff && active(c))
@@ -1736,13 +1551,12 @@ function makeApp(snapshot, hosted = false) {
         const invite = existing.find(
           (i) => i.uid === id && i.batchId === session.id,
         ) || { cid, uid: id, batchId: session.id };
-        let pin;
+        let pin, digest;
         do {
           pin = examPin();
+          digest = hash(pin);
         } while (
-          existing.some(
-            (i) => i.digest === hash(pin) || i.pending === hash(pin),
-          )
+          existing.some((i) => i.digest === digest || i.pending === digest)
         );
         const wat = (t) =>
           new Date(t).toLocaleString("en-GB", { timeZone: "Africa/Lagos" });
@@ -1756,7 +1570,7 @@ function makeApp(snapshot, hosted = false) {
             [
               "Dear " + target.name + ",",
               c.name + " has scheduled your exam: " + session.name + ".",
-              "Attend your CBT centre. Only approved browsers on the centre network can open the exam.",
+              "Sign in with your JAMB registration number and PIN. You can start at the scheduled time.",
               "JAMB: " + jambNumber(target.login),
               "Code: " + pin,
               "Keep this PIN until your scheduled exam. It stays valid while you wait and allows one attempt during the exam window.",
@@ -1791,6 +1605,7 @@ function makeApp(snapshot, hosted = false) {
           prepareInvite(session, get("user", uid), existing),
         );
         const deliver = async () => {
+          const confirmations = [];
           for (let offset = 0; offset < jobs.length; offset += 10) {
             const group = jobs.slice(offset, offset + 10);
             const results = await Promise.allSettled(
@@ -1800,9 +1615,14 @@ function makeApp(snapshot, hosted = false) {
               .filter((_, i) => results[i].status === "fulfilled")
               .map((job) => job.saved);
             if (accepted.length) {
-              if (hosted) await res.locals.confirmInvites(accepted);
+              if (hosted) confirmations.push(...accepted);
               else accepted.forEach(acceptInvitation);
             }
+            if (
+              confirmations.length &&
+              (confirmations.length >= 50 || offset + 10 >= jobs.length)
+            )
+              await res.locals.confirmInvites(confirmations.splice(0));
             if (!automatic && results[0].status === "rejected")
               throw results[0].reason;
           }
@@ -1827,9 +1647,9 @@ function makeApp(snapshot, hosted = false) {
         check(
           Array.isArray(studentIds) &&
             studentIds.length &&
-            studentIds.length <= 350 &&
+            studentIds.length <= 1000 &&
             new Set(studentIds).size === studentIds.length,
-          "Choose 1 to 350 students",
+          "Choose 1 to 1000 students",
         );
         const members = new Set(
           all("user")
@@ -1864,8 +1684,8 @@ function makeApp(snapshot, hosted = false) {
               (n, x) =>
                 n + (x.start <= t && t < x.end ? x.studentIds.length : 0),
               studentIds.length,
-            ) <= 350,
-            "Centre capacity is 350",
+            ) <= 1000,
+            "Centre capacity is 1000",
           );
 
         const session = save("batch", {
@@ -1988,7 +1808,10 @@ function makeApp(snapshot, hosted = false) {
           r = build(u, b, c);
         }
         if (r.cid)
-          check(active(c) && r.batchId === u.examId, "Centre access suspended");
+          check(
+            active(c) && r.cid === u.cid && r.batchId === u.examId,
+            "Centre access suspended",
+          );
         return send({ ...r, server: now(), paper: visible(full(r).paper) });
       }
       let r = get("run", id);
@@ -2017,7 +1840,7 @@ function makeApp(snapshot, hosted = false) {
                 .prepare(
                   "select count(*) n from data where k='run' and json_extract(v,'$.cid')=? and json_extract(v,'$.deadline')>? and json_extract(v,'$.done') is null",
                 )
-                .get(cid, now()).n < 350,
+                .get(cid, now()).n < 1000,
               "Centre at capacity",
             );
           } else if (!u.personal) {
@@ -2049,6 +1872,14 @@ function makeApp(snapshot, hosted = false) {
             ),
           "Invalid answer",
         );
+        // Idle checks should not rewrite an entire saved paper.
+        if (
+          !b.finish &&
+          now() - r.seen < 30000 &&
+          JSON.stringify(b.answers) === JSON.stringify(r.answers) &&
+          JSON.stringify(b.flags ?? {}) === JSON.stringify(r.flags ?? {})
+        )
+          return send({ start: r.start, deadline: r.deadline, server: now() });
         r.answers = b.answers;
         r.flags = b.flags ?? r.flags ?? {};
         r.seen = now();

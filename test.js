@@ -14,14 +14,6 @@ const blob = require("@vercel/blob"),
   records = new Map();
 require.cache[require.resolve("@vercel/blob")].exports = {
   ...blob,
-  list: async ({ prefix }) => ({
-    blobs: [...records.keys()]
-      .filter((k) => k.startsWith(prefix))
-      .map((pathname) => ({
-        pathname,
-        uploadedAt: records.get(pathname).time,
-      })),
-  }),
   head: async (k) => {
     let item = records.get(k);
     if (!item) throw new blob.BlobNotFoundError();
@@ -29,8 +21,7 @@ require.cache[require.resolve("@vercel/blob")].exports = {
   },
   get: async (k) => ({ stream: records.get(k).data }),
   put: async (k, data, opt) => {
-    if (!k.includes("/presence/"))
-      assert.equal(opt.ifMatch, records.get(k)?.etag);
+    assert.equal(opt.ifMatch, records.get(k)?.etag);
     records.set(k, {
       data,
       time: clock,
@@ -61,7 +52,11 @@ global.fetch = async (url, opts) => {
 };
 const server = require("http")
   .createServer(require("./api/index"))
-  .listen(0, "127.0.0.1", () => run().finally(() => server.close()));
+  .listen(0, "127.0.0.1", () =>
+    (process.argv.includes("--wave") ? hostedWave() : run()).finally(() =>
+      server.close(),
+    ),
+  );
 function client(portal = "", jar = new Map()) {
   return async (a, b = {}, bad = false, ip = "192.0.2.17") => {
     let r = await fetch(
@@ -470,41 +465,9 @@ async function run() {
   await s("open", { mode: "centre" }, true);
   await s("open", { mode: "home" }, true);
   await s("buy", { kind: "PIN", qty: 1 }, true);
-  const venue = (await c("dashboard")).room.network;
-  assert.equal(venue, "192.0.2.17");
-  await staff("registerNetwork", { confirm: venue }, true);
-  await c("registerNetwork", { confirm: "192.0.2.99" }, true);
-  await c("registerNetwork", { confirm: venue });
-  const pc1 = client(),
-    pc2 = client();
-  const [{ code: code1 }, { code: code2 }] = await Promise.all([
-    pc1("stationCode"),
-    pc2("stationCode"),
-  ]);
-  assert.notEqual(code1, code2);
-  assert.equal((await c("computers")).rows.length, 2);
-  await staff("rejectGroup", { codes: [code1] });
-  assert.equal(
-    (await c("computers")).rows.find((x) => x.code === code1).status,
-    "Rejected",
-  );
-  await c("approveGroup", { codes: ["123456789ABC"] }, true);
-  await staff("approveGroup", { codes: [code1, code2] });
-  await s("stationCode", {}, false, "203.0.113.2");
-  const outside = (await c("computers")).rows.find((x) => !x.matching);
-  assert.equal(outside.ip, "203.0.113.2");
-  await c("approveGroup", { codes: [outside.code] }, true);
-  await s("computers", {}, true);
-  console.log(
-    "PASS: automatic computer list, network comparison, rejection, bulk approval and offsite block",
-  );
-  clock = batch.start;
-  await s("open", { mode: "centre" }, true);
-  const code = (await s("stationCode")).code;
-  await staff("approveGroup", { codes: [code] }, true, "198.51.100.1");
-  await staff("approveGroup", { codes: [code] });
-  assert((await s("dashboard")).room.approved);
-  await s("open", { mode: "centre" }, true, "198.51.100.1");
+  assert.equal((await c("dashboard")).room, undefined);
+  await c("registerNetwork", {}, true);
+  await c("approveGroup", {}, true);
   clock = batch.start - 1;
   await s("open", { mode: "centre" }, true);
   clock = batch.start;
@@ -516,23 +479,17 @@ async function run() {
   assert.equal(r.paper.filter((q) => q.topic === "Emphatic stress").length, 2);
 
   assert(!r.paper.some((q) => "key" in q));
-  await s("begin", { id: r.id }, true, "198.51.100.1");
-  let start = await s("begin", { id: r.id });
+  let start = await s("begin", { id: r.id }, false, "198.51.100.1");
   await s(
     "sync",
-    { id: r.id, answers: {}, finish: true },
-    true,
-    "198.51.100.1",
+    { id: r.id, answers: { 0: 2 }, flags: {} },
+    false,
+    "203.0.113.3",
   );
-  await s("open", {}, true, "198.51.100.1");
-  await c("rejectGroup", { codes: [code] });
-  await s("open", {}, true);
-  await s("stationCode");
-  await staff("approveGroup", { codes: [code] });
+  assert.equal((await s("open", {}, false, "192.0.2.9")).id, r.id);
   console.log(
-    "PASS: unapproved browser, offsite start, save, resume, revocation blocked",
+    "PASS: scheduled exam starts, saves and resumes across networks without approval",
   );
-  await s("sync", { id: r.id, answers: { 0: 2 }, flags: {} });
   const screen = await staff("dashboard");
   assert.equal(screen.results[0].uid, id);
   assert(!screen.results[0].paper);
@@ -614,5 +571,114 @@ async function run() {
   await guest("login", { login: details.email, pw: "NewPassword!12" });
   console.log(
     "PASS: hosted adapter, approval, roster PDF, PIN delivery, batch timing, monitor, invigilator, extra time, resume, results, repeat schedules, reset. Blob, Brevo and Paystack mocked.",
+  );
+}
+
+async function hostedWave() {
+  const actors = Array.from({ length: 540 }, (_, i) => ({
+    i,
+    call: client("student"),
+    login: "load" + i,
+    pw: "LOAD" + String(i).padStart(4, "0"),
+  }));
+  const seed = require("./server")(null, true);
+  const rows = seed.db.prepare("select * from data").all();
+  seed.db.close();
+  const subjects = require("./seed").subjects.slice(0, 4);
+  const insert = (id, k, o) => rows.push({ id, k, v: JSON.stringify(o) });
+  for (const group of [0, 1]) {
+    const cid = 5000 + group,
+      batchId = 5100 + group,
+      studentIds = [];
+    insert(cid, "user", {
+      login: "loadcentre" + group,
+      role: "centre",
+      status: "Approved",
+    });
+    for (const student of actors.slice(group ? 520 : 0, group ? 540 : 520)) {
+      const uid = 6000 + student.i;
+      studentIds.push(uid);
+      insert(uid, "user", {
+        role: "student",
+        cid,
+        login: student.login,
+        subjects,
+        invited: true,
+      });
+      insert(7000 + student.i, "invite", {
+        cid,
+        uid,
+        batchId,
+        digest: require("node:crypto")
+          .createHash("sha256")
+          .update(student.pw)
+          .digest("hex"),
+      });
+    }
+    insert(batchId, "batch", {
+      cid,
+      studentIds,
+      start: clock - 1,
+      end: clock + 7200000,
+    });
+  }
+  records.set("exams-v3/registry", {
+    data: require("node:zlib").gzipSync(JSON.stringify({ rows, pending: [] })),
+    etag: "seed",
+  });
+  const wave = async (name, fn) => {
+    const start = performance.now();
+    await Promise.all(actors.map(fn));
+    console.log(
+      name,
+      actors.length,
+      Math.round(performance.now() - start),
+      "ms",
+    );
+  };
+  await wave("login", (a) =>
+    a.call("login", { login: a.login, pw: a.pw, portal: "student" }),
+  );
+  await wave("dashboard", async (a) => {
+    const d = await a.call("dashboard");
+    assert.equal(d.user.id, 6000 + a.i);
+    assert.equal(d.batches.length, 1);
+    assert.equal(d.batches[0].id, a.i < 520 ? 5100 : 5101);
+  });
+  const papers = new Set();
+  await wave("open", async (a) => {
+    const r = await a.call("open", { mode: "centre" });
+    a.id = r.id;
+    assert.equal(r.uid, 6000 + a.i);
+    assert.equal(r.paper.length, 180);
+    papers.add(
+      r.paper
+        .map((q) => q.id)
+        .sort()
+        .join(","),
+    );
+  });
+  assert.equal(papers.size, actors.length);
+  await wave("begin", (a) => a.call("begin", { id: a.id }));
+  await wave("save", (a) =>
+    a.call("sync", { id: a.id, answers: { 0: a.i % 4 }, flags: {} }),
+  );
+  await wave("resume", async (a) => {
+    const r = await a.call("open", { resumeId: a.id });
+    assert.equal(r.uid, 6000 + a.i);
+    assert.equal(r.answers[0], a.i % 4);
+  });
+  await wave("submit", async (a) => {
+    const r = await a.call("sync", {
+      id: a.id,
+      answers: { 0: a.i % 4 },
+      flags: {},
+      finish: true,
+    });
+    assert(r.done);
+    assert.equal(r.uid, 6000 + a.i);
+  });
+  console.log(
+    "PASS: hosted adapter, simulated private storage, two centres, 540 distinct papers",
   );
 }
