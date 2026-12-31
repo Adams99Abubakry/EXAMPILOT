@@ -500,6 +500,8 @@ function tick() {
     $("#clock").textContent = R.minutes
       ? duration(Math.max(0, left))
       : "Untimed";
+  if (dlg.open && $("#calcTime"))
+    $("#calcTime").textContent = $("#clock").textContent;
   if (left <= 0 && !ending) {
     submitNow();
     return;
@@ -741,64 +743,128 @@ window.onkeydown = (e) => {
   if (k === "P") go(index - 1);
   if (k === "S") confirmEnd();
 };
+const examCalculators = new WeakMap();
 function calc() {
-  modal(
-    "Calculator",
-    '<input readonly id=display value=0 style="text-align:right;font-size:24px;margin-bottom:12px"><div class=calc>' +
-      [
-        "C",
-        "√",
-        "%",
-        "÷",
-        7,
-        8,
-        9,
-        "×",
-        4,
-        5,
-        6,
-        "−",
-        1,
-        2,
-        3,
-        "+",
-        "⌫",
-        0,
-        ".",
-        "=",
-      ]
-        .map((k) =>
-          btn(k, "press(this.textContent)", k === "=" ? "primary" : ""),
-        )
-        .join("") +
-      "</div>",
-  );
-  let a = 0,
-    op = "",
-    fresh = true,
-    el = $("#display");
-  window.press = (k) => {
-    let x = +el.value;
-    if (k === "C") return calc();
-    if (k === "⌫") {
-      el.value = el.value.slice(0, -1) || 0;
-      return;
-    }
-    if (/[0-9.]/.test(k)) {
-      if (fresh) el.value = "0";
-      fresh = false;
-      if (k === "." && el.value.includes(".")) return;
-      el.value = (el.value === "0" && k !== "." ? "" : el.value) + k;
-      return;
-    }
-    if (k === "√" || k === "%") el.value = k === "√" ? Math.sqrt(x) : x / 100;
-    else {
-      a = { "+": a + x, "−": a - x, "×": a * x, "÷": a / x }[op] ?? x;
-      el.value = a;
-      op = k;
-    }
-    fresh = true;
+  if (!R) return;
+  if (!examCalculators.has(R))
+    examCalculators.set(R, createCalculator(Decimal));
+  const engine = examCalculators.get(R);
+  const labels = {
+    AC: "Clear all",
+    "⌫": "Backspace",
+    "√": "Square root",
+    "x²": "Square",
+    "±": "Change sign",
+    "×": "Multiply",
+    "÷": "Divide",
+    "−": "Subtract",
+    "+": "Add",
+    "=": "Equals",
+    "%": "Percent",
+    "(": "Open bracket",
+    ")": "Close bracket",
   };
+  const keys = [
+    "AC",
+    "(",
+    ")",
+    "⌫",
+    "√",
+    "x²",
+    "%",
+    "÷",
+    "7",
+    "8",
+    "9",
+    "×",
+    "4",
+    "5",
+    "6",
+    "−",
+    "1",
+    "2",
+    "3",
+    "+",
+    "±",
+    "0",
+    ".",
+    "=",
+  ];
+  const pad = keys
+    .map(
+      (k, i) =>
+        '<button type="button" data-key="' +
+        (k === "x²" ? "²" : k) +
+        '" aria-label="' +
+        (labels[k] || k) +
+        '" class="' +
+        (k === "="
+          ? "equals"
+          : i % 4 === 3 && i > 3
+            ? "operator"
+            : i < 8
+              ? "functionKey"
+              : "digit") +
+        '">' +
+        k +
+        "</button>",
+    )
+    .join("");
+  dlg.innerHTML =
+    '<section class="examCalc" aria-label="Exam calculator"><div class="calcHead"><h2>Calculator</h2><button type="button" aria-label="Close calculator" class="plain" id="closeCalc">' +
+    icon("x") +
+    '</button></div><div class="calcScreen"><div class="calcMeta"><span>EXAM TIME LEFT</span><strong id="calcTime"></strong></div><div id="calcLine" dir="ltr"></div><output id="display" aria-live="polite"></output><div id="calcAlert" role="alert"></div></div><div class="calc">' +
+    pad +
+    "</div></section>";
+  const line = $("#calcLine"),
+    display = $("#display"),
+    alertBox = $("#calcAlert");
+  function draw(s) {
+    line.textContent = s.line || "\u00a0";
+    line.scrollLeft = line.scrollWidth;
+    display.textContent = s.value;
+    display.style.fontSize = "";
+    if (display.scrollWidth > display.clientWidth)
+      display.style.fontSize =
+        Math.max(
+          16,
+          Math.floor(
+            (parseFloat(getComputedStyle(display).fontSize) *
+              display.clientWidth) /
+              display.scrollWidth,
+          ),
+        ) + "px";
+    alertBox.textContent = s.error;
+  }
+  $("#calcTime").textContent = $("#clock")?.textContent || "";
+  $("#closeCalc").onclick = () => dlg.close();
+  $(".examCalc .calc").onclick = (e) => {
+    const key = e.target.closest("button")?.dataset.key;
+    if (key) draw(engine.press(key));
+  };
+  $(".examCalc").onkeydown = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k =
+      {
+        Enter: "=",
+        Backspace: "⌫",
+        Delete: "AC",
+        c: "AC",
+        C: "AC",
+        "*": "×",
+        "/": "÷",
+        "-": "−",
+        ",": ".",
+        x: "×",
+        X: "×",
+      }[e.key] || e.key;
+    if (!keys.includes(k)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    draw(engine.press(k));
+  };
+  dlg.showModal();
+  draw(engine.state());
 }
 function result(r) {
   clearInterval(timer);
