@@ -1026,3 +1026,448 @@ dialog:has(.examCalc) {
     font-size: 30px;
   }
 }
+
+.scorePage {
+  --pine: #093d32;
+  --muted: #60746c;
+  overflow-wrap: anywhere;
+}
+.scoreBar,
+.scoreHeading,
+.scoreBody,
+.scoreStats,
+.scorePast {
+  display: flex;
+  align-items: center;
+}
+.scoreBar {
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0 0 19px;
+}
+.scoreBar h1,
+.scoreBar h2,
+.scorePage h2,
+.scorePast h3,
+.scorePast p {
+  margin: 0;
+}
+.scoreBar h1 {
+  font-size: clamp(32px, 4vw, 43px);
+  line-height: 1.12;
+}
+.scorePage h2 {
+  font-size: 26px;
+  line-height: 1.25;
+}
+.scoreLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  gap: 20px;
+  margin-bottom: 24px;
+}
+.scoreSummary,
+.scoreParts,
+.scorePast,
+.scoreQuestion,
+.scoreFocus {
+  border-radius: 18px;
+  border: 1px solid #dedfd6;
+  background: #fff;
+  box-shadow: 0 5px 16px #092b2206;
+  min-width: 0;
+}
+.scoreSummary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(125deg, #105747, #073b30 60%, #052f29);
+  border-color: #0b4539;
+  color: #fffdf4;
+  padding: 26px 30px;
+}
+.scoreSummary:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-radial-gradient(
+    ellipse 64% 95% at 119% 3%,
+    transparent 0 12px,
+    #f2cd820f 12.5px 13.3px,
+    transparent 14px 17px
+  );
+  mask-image: linear-gradient(105deg, transparent 40%, black);
+}
+.scoreHeading {
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.17em;
+  color: #f5d898;
+  text-transform: uppercase;
+  gap: 9px;
+}
+.scoreHeading .icon {
+  width: 18px;
+  height: 18px;
+  filter: brightness(0) invert(90%) sepia(18%) saturate(880%) hue-rotate(345deg);
+}
+.scoreBody {
+  flex: 1;
+  gap: clamp(16px, 2.5vw, 32px);
+  padding: 18px 0 25px;
+}
+.scoreWho {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 14px;
+}
+.scoreWho h2 {
+  margin-bottom: 11px;
+  font-size: clamp(27px, 3vw, 36px);
+  color: #fffdf6;
+}
+.scoreWho strong {
+  font-size: 16px;
+}
+.scoreWho span {
+  color: #d5e5db;
+  font-variant-numeric: tabular-nums;
+}
+.scoreWho span:last-child {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.scoreDial {
+  position: relative;
+  width: 41%;
+  max-width: 208px;
+  aspect-ratio: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #fff;
+}
+.scoreDial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 7;
+}
+.dialTrack {
+  stroke: #ffffff21;
+}
+.dialValue {
+  stroke: #7fe1ac;
+  stroke-linecap: round;
+}
+.dialInset {
+  stroke-width: 0.45;
+  stroke: #f7d8a06b;
+}
+.scoreDial div {
+  display: grid;
+  line-height: 1.2;
+  justify-items: center;
+}
+.scoreDial strong {
+  font:
+    500 clamp(44px, 5.4vw, 70px)/1.1 Academy,
+    Georgia,
+    serif;
+  letter-spacing: -0.045em;
+}
+.scoreDial small {
+  font-size: 10px;
+  letter-spacing: 0.19em;
+  color: #f7da9f;
+  text-transform: uppercase;
+  font-weight: 800;
+}
+.scoreDial span {
+  font-size: 14px;
+  color: #dbede1;
+}
+.scoreStats {
+  border-top: 1px solid #ffffff2e;
+  padding-top: 20px;
+  text-align: center;
+}
+.scoreStats div {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.scoreStats div + div {
+  border-left: 1px solid #ffffff2e;
+}
+.scoreStats b {
+  font-size: 21px;
+  line-height: 1.15;
+}
+.scoreStats span {
+  font-size: 12px;
+  color: #cee2d8;
+}
+.scoreParts,
+.scoreQuestion,
+.scoreFocus {
+  padding: 25px 28px;
+}
+.scoreParts {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 19px;
+}
+.scoreSubject > div:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 15px;
+}
+.scoreSubject span,
+.scoreSubject small,
+.scoreParts p,
+.scorePast small {
+  color: #60746c;
+  font-size: 12px;
+  font-weight: 500;
+}
+.scoreSubject b {
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1.2;
+  color: #0b6849;
+}
+.scoreRail {
+  background: #e9f0eb;
+  height: 7px;
+  border-radius: 20px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+.scoreRail div {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #116b50, #48ad7a);
+}
+.scoreParts p {
+  margin: 0;
+}
+.scoreFocus {
+  margin-bottom: 28px;
+  background: #fffef9;
+  border-left: 4px solid #bf984e;
+}
+.scoreFocus > div:last-child {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.scoreFocus span,
+.answerTag {
+  background: #f3eee0;
+  color: #735625;
+  border-radius: 20px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.scoreQuestion {
+  margin-bottom: 14px;
+  break-inside: avoid;
+}
+.scoreQuestion .between {
+  font-size: 13px;
+  color: #537166;
+  margin-bottom: 13px;
+}
+.scoreQuestion h3 {
+  font-size: 18px;
+  line-height: 1.55;
+}
+.scoreQuestion details {
+  margin: 0 0 14px;
+  cursor: pointer;
+}
+.scoreQuestion details p {
+  white-space: pre-line;
+}
+.scoreQuestion p {
+  margin: 16px 0 0;
+}
+.scoreQuestion .plain {
+  font-size: 12px;
+  padding: 0;
+  margin-top: 18px;
+  color: #657269;
+}
+.answerTag.Correct,
+.reviewAnswers > div:last-child {
+  background: #e8f6ed;
+  color: #135c42;
+}
+.answerTag.Incorrect {
+  background: #fbedeb;
+  color: #9e4036;
+}
+.reviewAnswers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.reviewAnswers > div {
+  border-radius: 10px;
+  padding: 13px 16px;
+  background: #f5f5f0;
+  font-weight: 700;
+}
+.reviewAnswers small {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+.scorePast {
+  gap: 18px;
+  padding: 16px 24px;
+  margin-top: 14px;
+}
+.scorePast button {
+  margin-left: auto;
+}
+.scoreDial.compact {
+  width: 74px;
+  color: #0a513c;
+}
+.compact .dialTrack {
+  stroke: #e3eee6;
+}
+.compact .dialValue {
+  stroke: #228555;
+}
+.scoreDial.compact strong {
+  font-size: 23px;
+}
+.scoreDial.compact span {
+  font-size: 11px;
+  color: #526859;
+}
+@media (max-width: 920px) {
+  .scoreLayout {
+    grid-template-columns: 1fr;
+  }
+  .scoreBody {
+    justify-content: center;
+  }
+  .scoreDial {
+    max-width: 180px;
+  }
+  .scoreDial strong {
+    font-size: 54px;
+  }
+}
+@media (max-width: 560px) {
+  .scorePage h2 {
+    font-size: 23px;
+  }
+  .scoreBar .row {
+    gap: 8px;
+  }
+  .scoreBar button,
+  .scoreBar select {
+    padding: 10px;
+    font-size: 13px;
+  }
+  .scoreSummary,
+  .scoreParts,
+  .scoreFocus,
+  .scoreQuestion,
+  .scorePast {
+    padding: 18px;
+  }
+  .scoreBody {
+    gap: 13px;
+  }
+  .scoreWho {
+    font-size: 12px;
+  }
+  .scoreWho strong {
+    font-size: 14px;
+  }
+  .scoreWho h2 {
+    margin-bottom: 5px;
+  }
+  .scoreWho span:last-child {
+    font-size: 11px;
+  }
+  .scoreDial strong {
+    font-size: clamp(32px, 10vw, 50px);
+  }
+  .scoreDial span {
+    font-size: 11px;
+  }
+  .scoreDial small {
+    font-size: 8px;
+  }
+  .scoreStats {
+    padding-top: 16px;
+  }
+  .scoreStats b {
+    font-size: 15px;
+  }
+  .scoreStats span {
+    font-size: 10px;
+  }
+  .scoreSubject > div:first-child {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 1px;
+  }
+  .scoreSubject b {
+    grid-column: 2;
+    grid-row: 1/3;
+    align-self: center;
+  }
+  .reviewAnswers {
+    grid-template-columns: 1fr;
+  }
+  .scorePast {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .scorePast > div:nth-child(2) {
+    flex: 1;
+    min-width: 120px;
+  }
+  .scorePast button {
+    width: 100%;
+  }
+}
+@media print {
+  .scorePage,
+  .scoreDial {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .scoreBar select {
+    display: none;
+  }
+  .scoreLayout {
+    break-inside: avoid;
+  }
+  .scoreSummary:before {
+    display: none;
+  }
+}

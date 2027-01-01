@@ -866,85 +866,142 @@ function calc() {
   dlg.showModal();
   draw(engine.state());
 }
+function scoreDial(r, mini = false) {
+  const fraction = Math.min(1, Math.max(0, r.score / r.max));
+  return `<div class="scoreDial ${mini ? "compact" : ""}" role="img" aria-label="Score ${r.score} out of ${r.max}">
+  <svg viewBox="0 0 120 120" aria-hidden="true">
+    <circle class="dialTrack" cx="60" cy="60" r="53"/>
+    <circle class="dialValue" cx="60" cy="60" r="53" pathLength="100" stroke-dasharray="${100 * fraction} 100" transform="rotate(-90 60 60)" ${fraction ? "" : 'visibility="hidden"'}/>
+    ${mini ? "" : '<circle cx="60" cy="60" r="45" class="dialInset"/>'}
+  </svg><div>${mini ? "" : "<small>Score</small>"}<strong>${r.score}</strong><span>${mini ? "/ " : "out of "}${r.max}</span></div></div>`;
+}
+function paperTitle(r) {
+  return [r.mode, r.studyYear, r.studyTopic].filter(Boolean).join(" · ");
+}
+function scorePanel(r, heading) {
+  const total =
+    r.count ||
+    r.paper?.length ||
+    Object.values(r.parts).reduce((n, p) => n + p.total, 0);
+  const elapsed = duration(Math.max(0, Math.floor((r.done - r.start) / 1000)));
+  const answered = r.paper
+    ? r.paper.filter((_, i) => r.answers[i] != null).length
+    : null;
+  const items =
+    answered == null
+      ? [
+          [r.correct, "Correct"],
+          [total, "Questions"],
+          [elapsed, "Time used"],
+        ]
+      : [
+          [r.correct, "Correct"],
+          [answered - r.correct, "Incorrect"],
+          [total - answered, "Skipped"],
+          [elapsed, "Time used"],
+        ];
+  return `<div class="scoreLayout">
+  <section class="scoreSummary">
+    <div class="scoreHeading">${icon("circle-check")}${heading}</div>
+    <div class="scoreBody">${scoreDial(r)}<div class="scoreWho">
+      <h2>${esc(paperTitle(r))}</h2>
+      ${user ? "<strong>" + esc(user.name) + "</strong><span>" + esc(user.login) + "</span>" : ""}
+      <span>${date(r.done)}</span>
+    </div></div>
+    <div class="scoreStats">${items.map(([value, label]) => "<div><b>" + value + "</b><span>" + label + "</span></div>").join("")}</div>
+  </section>
+  <section class="scoreParts"><h2>Subject breakdown</h2>
+    ${Object.entries(r.parts)
+      .map(([name, p]) => {
+        const percent = Math.round((100 * p.right) / p.total);
+        return `<div class="scoreSubject"><div><strong>${esc(name)}</strong><span>${p.right} of ${p.total} correct</span><b>${percent}<small>/100</small></b></div>
+      <div class="scoreRail"><div style="width:${percent}%"></div></div></div>`;
+      })
+      .join("")}
+    <p>Each subject contributes up to 100 marks.</p>
+  </section></div>`;
+}
+function reviewButton(r, label = "Review") {
+  return primary(
+    label,
+    'api("result",{id:' + r.id + "}).then(result)",
+    "arrow-right",
+  );
+}
+function savedResults() {
+  const list = d.results.filter((r) => r.done).sort((a, b) => b.done - a.done);
+  if (!list.length)
+    return card(
+      "<h2>My results</h2><p>Your first score will appear here after you submit a paper.</p>" +
+        btn("Dashboard", "home()"),
+    );
+  return `<section class="scorePage">
+    <div class="scoreBar"><h1>My results</h1>${reviewButton(list[0], "Review latest paper")}</div>
+    ${scorePanel(list[0], "Latest result")}
+    ${
+      list.length > 1
+        ? "<h2>Previous results</h2>" +
+          list
+            .slice(1)
+            .map(
+              (r) =>
+                `<article class="scorePast">${scoreDial(r, true)}<div><h3>${esc(paperTitle(r))}</h3><p>${Object.keys(r.parts).map(esc).join(" · ")}</p><small>${date(r.done)}</small></div>${reviewButton(r)}</article>`,
+            )
+            .join("")
+        : ""
+    }
+  </section>`;
+}
 function result(r) {
   clearInterval(timer);
   R = null;
   dlg.close();
   window.scrollTo(0, 0);
-  main.innerHTML =
-    between(
-      "<h1>" +
-        esc(r.mode) +
-        " results</h1>" +
-        row(
-          user
-            ? primary("Dashboard", "home()")
-            : btn("Try again", "demoExam()") +
-                primary("Find a centre", "directory()"),
-        ),
-    ) +
-    card(
-      "<h1>" +
-        r.score +
-        " / " +
-        r.max +
-        "</h1>" +
-        r.correct +
-        " correct out of " +
-        r.paper.length +
-        " · " +
-        duration(Math.max(0, Math.floor((r.done - r.start) / 1000))) +
-        " used" +
-        table(
-          "Subject|Correct|Score",
-          Object.entries(r.parts).map(([s, p]) => [
-            esc(s),
-            p.right + "/" + p.total,
-            Math.round((100 * p.right) / p.total) + "/100",
-          ]),
-        ) +
-        "<p>Topics to revisit · " +
-        (Object.keys(r.weak).map(esc).join(", ") || "None") +
-        "</p>" +
-        row(
-          btn("Print / Save PDF", "print()") +
-            (user?.personal && r.correct < r.paper.length
-              ? primary(
-                  "Retry missed questions",
-                  "openExam({mode:'corrections',previous:" + r.id + "})",
-                )
-              : ""),
-        ),
-    ) +
-    "<h2>Answer review</h2>" +
-    r.paper
-      .map((q, i) =>
-        card(
-          "<article><h3>" +
-            (i + 1) +
-            ". " +
-            esc(q.q) +
-            "</h3>" +
-            (q.passage ? "<p>" + esc(q.passage) + "</p>" : "") +
-            (q.photo
-              ? '<img class=photo alt="Question diagram unavailable. Check your connection and revisit this question." src="' +
-                esc(q.photo) +
-                '">'
-              : "") +
-            "<p>Your answer · " +
-            esc(q.a[r.answers[i]] ?? "Skipped") +
-            '</p><b style="color:#087b5b">Correct · ' +
-            esc(q.a[q.key]) +
-            "</b><p>" +
-            esc(q.why) +
-            "</p>" +
-            (user
-              ? btn("Report question", "report(" + q.id + ")", "plain")
-              : "") +
-            "</article>",
-        ),
-      )
-      .join("");
+  const statuses = r.paper.map((q, i) =>
+    r.answers[i] == null
+      ? "Skipped"
+      : q.key === r.answers[i]
+        ? "Correct"
+        : "Incorrect",
+  );
+  const topics = Object.entries(r.weak || {}).sort((a, b) => b[1] - a[1]);
+  const controls = user
+    ? btn("My results", "home('My results')", "", "chart-column")
+    : btn("Try again", "demoExam()") + primary("Find a centre", "directory()");
+  main.innerHTML = `<section class="scorePage">
+    <div class="scoreBar"><h1>Exam results</h1>${row(controls + btn("Print / Save PDF", "print()", "primary", "download"))}</div>
+    ${scorePanel(r, "Submitted")}
+    ${topics.length ? '<section class="scoreFocus">' + between("<h2>Topics to revisit</h2>" + (user?.personal ? primary("Retry missed questions", "openExam({mode:'corrections',previous:" + r.id + "})") : "")) + "<div>" + topics.map(([topic]) => "<span>" + esc(topic) + "</span>").join("") + "</div></section>" : ""}
+    <div class="scoreBar"><h2>Answer review</h2><div class="row">
+    <select id="subjectReview" aria-label="Filter by subject"><option value="">All subjects</option>${Object.keys(
+      r.parts,
+    )
+      .map((s) => "<option>" + esc(s) + "</option>")
+      .join("")}</select>
+    <select id="answerReview" aria-label="Filter by answer"><option value="">All answers</option><option>Incorrect</option><option>Skipped</option><option>Correct</option></select></div></div>
+    <div id="reviewList"></div></section>`;
+  function filterReview() {
+    const subject = $("#subjectReview").value,
+      status = $("#answerReview").value;
+    $("#reviewList").innerHTML =
+      r.paper
+        .map((q, i) => {
+          const label = statuses[i];
+          if ((subject && q.s !== subject) || (status && label !== status))
+            return "";
+          return `<article class="scoreQuestion">
+      <div class="between"><strong>${esc(q.s)} · Question ${i + 1}</strong><span class="answerTag ${label}">${label}</span></div>
+      ${q.passage ? "<details><summary>Read passage</summary><p>" + esc(q.passage) + "</p></details>" : ""}
+      ${q.photo ? '<img class="photo" loading="lazy" alt="Question diagram" src="' + esc(q.photo) + '">' : ""}
+      <h3>${esc(q.q)}</h3>
+      <div class="reviewAnswers"><div><small>Your answer</small>${esc(q.a[r.answers[i]] ?? "Skipped")}</div><div><small>Correct answer</small>${esc(q.a[q.key])}</div></div>
+      ${q.why ? "<p>" + esc(q.why) + "</p>" : ""}
+      ${user ? btn("Report question", "report(" + q.id + ")", "plain", "message-square-warning") : ""}</article>`;
+        })
+        .join("") || card("No questions match these filters.");
+  }
+  $("#subjectReview").onchange = $("#answerReview").onchange = filterReview;
+  filterReview();
 }
 let filter = "",
   limit = 30;
@@ -1134,31 +1191,8 @@ async function home(next = "", silent = false) {
       body = schedules();
       break;
     case "My results":
-      body = card(
-        "<h2>Progress</h2>" +
-          table(
-            "Date|Mode|Score|Progress|Review",
-            d.results
-              .filter((r) => r.done)
-              .map((r) => [
-                date(r.done),
-                esc(r.mode) +
-                  (user.personal
-                    ? "<br>" +
-                      esc(r.subjects.join(", ")) +
-                      " " +
-                      esc(r.studyYear) +
-                      " " +
-                      esc(r.studyTopic)
-                    : ""),
-                r.score + " / " + r.max,
-                '<div class=progress><div style="width:' +
-                  (100 * r.score) / r.max +
-                  '%"></div></div>',
-                btn("Review", 'api("result",{id:' + r.id + "}).then(result)"),
-              ]),
-          ),
-      );
+      intro = "";
+      body = savedResults();
       break;
     case "Students":
     case "Live monitor": {
@@ -1874,7 +1908,7 @@ function showResults() {
     "Student|Score|Date|Slip",
     matching().map((r) => [
       esc(d.students.find((x) => x.id === r.uid).name),
-      r.score + "/" + r.max,
+      scoreDial(r, true),
       date(r.done),
       btn("Print PDF", "printResults(" + r.id + ")"),
     ]),
